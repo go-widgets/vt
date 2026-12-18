@@ -1,6 +1,7 @@
 package vt
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -146,12 +147,30 @@ func TestTextCap(t *testing.T) {
 	if got := tm.Text(Pos{0, 0}, Pos{0, 19}); got != "日" {
 		t.Fatalf("cut at a boundary: %q", got)
 	}
-	// many lines: the walk stops at the cap
-	MaxTextBytes = 100
+	// at the cap exactly, and one byte over
+	MaxTextBytes = 4
+	tm = New(20, 5)
+	tm.WriteString("abcd\r\nabcde")
+	if got := tm.Text(Pos{0, 0}, Pos{0, 19}); got != "abcd" {
+		t.Fatalf("at the cap: %q", got)
+	}
+	if got := tm.Text(Pos{1, 0}, Pos{1, 19}); got != "abcd" {
+		t.Fatalf("over the cap: %q", got)
+	}
+	// many lines: the walk stops at the cap instead of building the whole text
+	MaxTextBytes = 64
 	tm = New(10, 3)
-	tm.WriteString(strings.Repeat("0123456789\r\n", 100))
-	if got := tm.Text(Pos{0, 0}, Pos{tm.Lines() - 1, 9}); len(got) != 100 || !utf8.ValidString(got) {
+	tm.SetScrollbackLimit(MaxScrollback)
+	tm.WriteString(strings.Repeat("0123456789\r\n", 5000))
+	var m0, m1 runtime.MemStats
+	runtime.ReadMemStats(&m0)
+	got := tm.Text(Pos{0, 0}, Pos{tm.Lines() - 1, 9})
+	runtime.ReadMemStats(&m1)
+	if len(got) != 64 || !utf8.ValidString(got) {
 		t.Fatalf("len %d", len(got))
+	}
+	if d := m1.TotalAlloc - m0.TotalAlloc; d > 16<<10 {
+		t.Fatalf("Text allocated %d bytes for a 64-byte result: the walk did not stop", d)
 	}
 }
 
