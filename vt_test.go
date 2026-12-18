@@ -215,17 +215,24 @@ func FuzzWrite(f *testing.F) {
 	})
 }
 
-// checkSpacerHeads asserts that a spacer head sits only in the last column of
-// a row that continues on the next one, the one place reflow expects it.
+// checkSpacerHeads asserts, on both screens, that a spacer head sits only in
+// the last column of a row that continues on the next one, the one place
+// reflow expects it.
 func checkSpacerHeads(t *testing.T, tm *Term) {
 	t.Helper()
-	for y, row := range tm.g {
-		for x, c := range row {
-			if c.Wide != spacerHead {
-				continue
-			}
-			if x != tm.cols-1 || !tm.wraps()[y] {
-				t.Fatalf("spacer head at %d,%d (last column %d, continued %v)", x, y, tm.cols-1, tm.wraps()[y])
+	for _, s := range []struct {
+		name  string
+		g     [][]Cell
+		wraps []bool
+	}{{"main", tm.main, tm.wrapMain}, {"alt", tm.alt, tm.wrapAlt}} {
+		for y, row := range s.g {
+			for x, c := range row {
+				if c.Wide != spacerHead {
+					continue
+				}
+				if x != tm.cols-1 || !s.wraps[y] {
+					t.Fatalf("%s: spacer head at %d,%d (last column %d, continued %v)", s.name, x, y, tm.cols-1, s.wraps[y])
+				}
 			}
 		}
 	}
