@@ -151,7 +151,8 @@ type Term struct {
 
 	utf     rune
 	utfNeed int
-	utfLen  int
+	utfLo   byte // the range the next continuation byte must fall in
+	utfHi   byte
 
 	dirty []bool
 	work  uint64
@@ -323,16 +324,12 @@ func (t *Term) WriteString(s string) {
 
 func (t *Term) feed(b byte) {
 	if t.utfNeed > 0 {
-		if b&0xC0 == 0x80 {
+		if b >= t.utfLo && b <= t.utfHi {
 			t.utf = t.utf<<6 | rune(b&0x3f)
 			t.utfNeed--
+			t.utfLo, t.utfHi = 0x80, 0xBF
 			if t.utfNeed == 0 {
-				r := t.utf
-				lo := [...]rune{0, 0, 0x80, 0x800, 0x10000}[t.utfLen]
-				if r < lo || !utf8.ValidRune(r) {
-					r = utf8.RuneError
-				}
-				t.printUnicode(r)
+				t.printUnicode(t.utf)
 			}
 			return
 		}
@@ -408,11 +405,24 @@ func (t *Term) ground(b byte) {
 	case b < 0x80:
 		t.print(rune(b))
 	case b >= 0xC2 && b <= 0xDF:
-		t.utf, t.utfNeed, t.utfLen = rune(b&0x1f), 1, 2
+		t.utf, t.utfNeed, t.utfLo, t.utfHi = rune(b&0x1f), 1, 0x80, 0xBF
 	case b >= 0xE0 && b <= 0xEF:
-		t.utf, t.utfNeed, t.utfLen = rune(b&0x0f), 2, 3
+		// Unicode table 3-7: the second byte's range excludes overlong
+		// forms (E0) and surrogates (ED); an invalid byte ends the
+		// maximal subpart, so E0 80 80 is three U+FFFD.
+		t.utf, t.utfNeed, t.utfLo, t.utfHi = rune(b&0x0f), 2, 0x80, 0xBF
+		if b == 0xE0 {
+			t.utfLo = 0xA0
+		} else if b == 0xED {
+			t.utfHi = 0x9F
+		}
 	case b >= 0xF0 && b <= 0xF4:
-		t.utf, t.utfNeed, t.utfLen = rune(b&0x07), 3, 4
+		t.utf, t.utfNeed, t.utfLo, t.utfHi = rune(b&0x07), 3, 0x80, 0xBF
+		if b == 0xF0 {
+			t.utfLo = 0x90
+		} else if b == 0xF4 {
+			t.utfHi = 0x8F
+		}
 	default:
 		t.printUnicode(utf8.RuneError)
 	}
@@ -934,7 +944,7 @@ func (t *Term) printUnicode(r rune) {
 	}
 	if t.x+w > t.cols {
 		if !t.autowrap {
-			t.x = t.cols - w
+			t.x = max(t.cols-w, 0) // never left negative: the next print indexes row[t.x]
 		} else {
 			// a wide character that does not fit goes to the next line
 			t.fill(t.y, t.x, t.cols)
