@@ -442,6 +442,46 @@ func TestReflowWide(t *testing.T) {
 	}
 }
 
+// TestDeleteCharsUnwrapsSpacerHead: a spacer head exists only at the end of a
+// row that continues on the next one. DCH ends that continuation, so the cell
+// it shifts left must become an ordinary blank; otherwise reflow drops it from
+// the middle of the row and moves what follows one column left.
+func TestDeleteCharsUnwrapsSpacerHead(t *testing.T) {
+	tm := New(4, 2)
+	tm.WriteString("abc日")
+	if tm.Cell(0, 3).Wide != spacerHead || !tm.wrapMain[0] {
+		t.Fatalf("setup: %+v %v", tm.Cell(0, 3), tm.wrapMain)
+	}
+	tm.WriteString("\x1b[1;1H\x1b[P")
+	for x := 0; x < 4; x++ {
+		if tm.Cell(0, x).Wide == spacerHead {
+			t.Fatalf("spacer head left at column %d of an unwrapped row", x)
+		}
+	}
+	if tm.Cell(0, 2).R != ' ' || tm.wrapMain[0] {
+		t.Fatalf("the shifted cell is a blank and the row ends: %+v %v", tm.Cell(0, 2), tm.wrapMain)
+	}
+	tm.WriteString("\x1b[1;4HX")
+	tm.Resize(5, 2)
+	if got := screen(tm); got != "bc X\n日\n" {
+		t.Fatalf("reflow keeps X at column 3: %q", got)
+	}
+}
+
+// TestResizeAltDropsSpacerHead: the alternate screen is cropped, not
+// reflowed, and its rows stop continuing, so a spacer head becomes a blank.
+func TestResizeAltDropsSpacerHead(t *testing.T) {
+	tm := New(4, 2)
+	tm.WriteString("\x1b[?1049habc日")
+	if tm.Cell(0, 3).Wide != spacerHead || !tm.wrapAlt[0] {
+		t.Fatalf("setup: %+v %v", tm.Cell(0, 3), tm.wrapAlt)
+	}
+	tm.Resize(6, 2)
+	if c := tm.Cell(0, 3); c.R != ' ' || c.Wide != 0 || tm.wrapAlt[0] {
+		t.Fatalf("a cropped row keeps no spacer head: %+v %v", c, tm.wrapAlt)
+	}
+}
+
 func TestRewrap(t *testing.T) {
 	c := func(s string) []Cell {
 		var out []Cell

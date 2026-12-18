@@ -207,7 +207,26 @@ func FuzzWrite(f *testing.F) {
 				}
 			}
 		}
+		checkSpacerHeads(t, tm)
 		tm.Resize(int(rows)%30+1, int(cols)%30+1)
+		checkSpacerHeads(t, tm)
 		tm.Write(data)
+		checkSpacerHeads(t, tm)
 	})
+}
+
+// checkSpacerHeads asserts that a spacer head sits only in the last column of
+// a row that continues on the next one, the one place reflow expects it.
+func checkSpacerHeads(t *testing.T, tm *Term) {
+	t.Helper()
+	for y, row := range tm.g {
+		for x, c := range row {
+			if c.Wide != spacerHead {
+				continue
+			}
+			if x != tm.cols-1 || !tm.wraps()[y] {
+				t.Fatalf("spacer head at %d,%d (last column %d, continued %v)", x, y, tm.cols-1, tm.wraps()[y])
+			}
+		}
+	}
 }
