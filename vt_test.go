@@ -143,7 +143,7 @@ func TestResize(t *testing.T) {
 	if !tm.Resize(6, 3) || tm.Cols() != 6 || tm.Rows() != 3 || screen(tm) != "abcd\nef\n\n" {
 		t.Fatalf("grow: %q", screen(tm))
 	}
-	if !tm.Resize(2, 1) || screen(tm) != "ab\n" {
+	if !tm.Resize(2, 1) || screen(tm) != "ef\n" || hist(tm) != "ab|cd" {
 		t.Fatalf("shrink: %q", screen(tm))
 	}
 	if tm.Resize(0, 1) || tm.Resize(MaxCols+1, 1) || tm.Resize(1, MaxRows+1) {
