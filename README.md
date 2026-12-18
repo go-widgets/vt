@@ -74,6 +74,23 @@ for y := 0; y < t.Rows(); y++ {
   its history: wrapped rows are rejoined and re-split, wide characters stay
   whole, the cursor stays on its character, and growing taller pulls history back.
 
+- **Selection text:** `Text(from, to Pos)` returns the text between two
+  positions, both included and in either order, over the history and the live
+  screen: `Pos{Line, Col}` with line 0 the oldest history line (`Lines` counts
+  them; on the alternate screen, which has no history, line 0 is the top row).
+  As in Ghostty's `selectionString` (unwrap and trim on), lines that autowrap
+  joined are joined with nothing between, other line ends are `"\n"`, trailing
+  blanks of a line are dropped, and a wide character is written once. The cost is
+  the cells selected plus one step per line; the result is cut at
+  `MaxTextBytes` (16 MiB), on a character boundary.
+- **Version:** `Version` changes whenever a write, resize, view scroll or
+  history change alters what the screen shows (a cell, the cursor, its
+  visibility, a recorded mode), so a view skips a frame when it is unchanged.
+- **New line mode:** `SetNewlineMode(true)`, or `CSI 20 h` (`CSI 20 l` clears
+  it, DECRQM reports it, a reset clears it), makes LF, VT and FF also return the
+  carriage, as Ghostty's `linefeed` mode and xterm.js's `convertEol` do; IND
+  (`ESC D`) does not.
+
 ## Origin
 
 It moved here from `internal/vt` of `github.com/go-slides/slides`, with its
@@ -97,6 +114,10 @@ tracked in go-widgets/toolkit.
   rows of 1 to 9 columns must match a naive model cell for cell, a wrong cell
   inside the span included. `TestDamageAllocs` asserts the
   damage cycle allocates nothing.
+- `FuzzText` asserts `Text` over random ranges never panics, is valid UTF-8,
+  is symmetric in its arguments and stays within its bound (also with the cap
+  lowered); its corpus is committed in `testdata/fuzz/FuzzText`, and
+  `FuzzWrite` runs the same check after every stream.
 - `TestBombStaysBounded` asserts a scroll bomb is refused within its bounds.
 - CI runs on Linux (amd64 and arm64), macOS, Windows, 32-bit Linux and
   `GOOS=js GOARCH=wasm`, cross-vets the six 64-bit Linux architectures, and

@@ -208,10 +208,12 @@ func FuzzWrite(f *testing.F) {
 			}
 		}
 		checkSpacerHeads(t, tm)
+		checkText(t, tm, Pos{0, 0}, Pos{tm.Lines(), tm.Cols()})
 		tm.Resize(int(rows)%30+1, int(cols)%30+1)
 		checkSpacerHeads(t, tm)
 		tm.Write(data)
 		checkSpacerHeads(t, tm)
+		checkText(t, tm, Pos{tm.Lines() / 2, 1}, Pos{0, tm.Cols() / 2})
 	})
 }
 

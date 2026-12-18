@@ -14,7 +14,7 @@
 // screen needs: the C0 controls BS HT LF VT FF CR SO SI; ESC 7 8 c D E M H and
 // the designation of the DEC special graphics set; CSI @ A B C D E F G H I J K
 // L M P S T X Z ^ ` a b d e f g h l m r s u, with the private modes 6 7 25 47
-// 1047 1049 and the insert mode 4; SGR with 16, 256 and direct colours (the
+// 1047 1049 and the ANSI modes 4 (insert) and 20 (new line); SGR with 16, 256 and direct colours (the
 // semicolon and the colon forms). OSC, DCS, APC, PM and SOS strings are read
 // to their terminator and dropped. The 8-bit C1 controls are not recognised
 // (a code point U+0080..U+009F is dropped), so that UTF-8 text cannot start a
@@ -23,6 +23,11 @@
 // Every operation is bounded by the screen's size; Work counts the cells the
 // stream made it touch, so that a caller can refuse a stream that makes the
 // emulator do far more than it was given bytes.
+//
+// A host that copies and redraws uses three more things (text.go): Text, the
+// text between two positions of the whole history, with autowrapped lines
+// joined as Ghostty does; Version, which changes whenever the model does, so
+// that a frame can be skipped; and SetNewlineMode, LF returning the carriage.
 package vt
 
 import "unicode/utf8"
@@ -165,6 +170,9 @@ type Term struct {
 
 	modes Mode
 	reply func([]byte)
+
+	ver uint64 // Version
+	lnm bool   // new line mode: LF also returns the carriage
 }
 
 // span is the columns [lo, hi) of a row that changed; lo == hi is a clean row.
@@ -244,7 +252,7 @@ func (t *Term) reset() {
 		t.tabs[i] = i%8 == 0
 	}
 	t.st, t.utfNeed = stGround, 0
-	t.modes = 0
+	t.modes, t.lnm = 0, false
 	t.markAll()
 }
 
@@ -328,6 +336,7 @@ func (t *Term) TakeDirty() []int {
 // not at all, so any change is Full damage (vt#8 did the same in TakeDirty).
 // Under Full every span already covers its whole row: nothing to record.
 func (t *Term) mark(y, x0, x1 int) {
+	t.ver++
 	if t.full {
 		return
 	}
@@ -345,6 +354,7 @@ func (t *Term) mark(y, x0, x1 int) {
 
 // markAll damages the whole screen. It touches a span per row, which Work counts.
 func (t *Term) markAll() {
+	t.ver++
 	t.full = true
 	t.work += uint64(len(t.dirty))
 	for i := range t.dirty {
@@ -412,6 +422,14 @@ func (t *Term) Resize(cols, rows int) bool {
 // Write feeds the terminal bytes the program wrote. A sequence or a UTF-8
 // character may be split between two calls.
 func (t *Term) Write(p []byte) {
+	before := t.look()
+	t.feedAll(p)
+	if t.look() != before {
+		t.ver++
+	}
+}
+
+func (t *Term) feedAll(p []byte) {
 	for _, b := range p {
 		if t.st == stGround && t.utfNeed == 0 && b >= 0x20 && b < 0x7f {
 			t.print(rune(b))
@@ -423,6 +441,14 @@ func (t *Term) Write(p []byte) {
 
 // WriteString is Write for a string.
 func (t *Term) WriteString(s string) {
+	before := t.look()
+	t.feedString(s)
+	if t.look() != before {
+		t.ver++
+	}
+}
+
+func (t *Term) feedString(s string) {
 	for i := 0; i < len(s); i++ {
 		b := s[i]
 		if t.st == stGround && t.utfNeed == 0 && b >= 0x20 && b < 0x7f {
@@ -550,6 +576,9 @@ func (t *Term) control(b byte) {
 		t.tab(1)
 	case 0x0a, 0x0b, 0x0c:
 		t.index()
+		if t.lnm {
+			t.x = 0
+		}
 	case 0x0d:
 		t.x, t.wrap = 0, false
 	case 0x0e:
@@ -790,6 +819,9 @@ func (t *Term) csi(final byte) {
 		for i := 0; i < max(t.nparams, 1); i++ {
 			if t.raw(i) == 4 {
 				t.insert = final == 'h'
+			}
+			if t.raw(i) == 20 {
+				t.lnm = final == 'h'
 			}
 		}
 	case 'm':

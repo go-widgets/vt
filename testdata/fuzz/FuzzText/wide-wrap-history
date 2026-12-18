@@ -1,0 +1,8 @@
+go test fuzz v1
+[]byte("a日本語日本語日本語\r\nabcdefghijklmnop\r\n\r\n\r\n\r\n\r\n\r\nz")
+uint8(7)
+uint8(3)
+int16(1)
+int16(2)
+int16(-1)
+int16(500)
