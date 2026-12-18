@@ -202,6 +202,28 @@ func TestView(t *testing.T) {
 	}
 }
 
+func TestViewAcrossAlternateScreen(t *testing.T) {
+	tm := New(4, 2)
+	tm.WriteString("a\r\nb\r\nc\r\nd")
+	tm.ScrollView(2)
+	tm.WriteString("\x1b[?1049h")
+	if tm.ViewOffset() != 0 || tm.ScrollView(1) != 0 || tm.ScrollView(-1) != 0 {
+		t.Fatal("no view on the alternate screen")
+	}
+	tm.WriteString("\x1b[?1049l")
+	if tm.ViewOffset() != 2 {
+		t.Fatalf("the main view is kept behind it: %d", tm.ViewOffset())
+	}
+}
+
+func TestWrapFlagsOfAlternateScreen(t *testing.T) {
+	tm := New(3, 3)
+	tm.WriteString("\x1b[?1049h\x1b[Habcdefg")
+	if tm.wrapMain[0] || tm.wrapMain[1] || !tm.wrapAlt[0] || !tm.wrapAlt[1] || tm.wrapAlt[2] {
+		t.Fatalf("main %v alt %v", tm.wrapMain, tm.wrapAlt)
+	}
+}
+
 func TestPinnedViewStopsAtHistoryEnd(t *testing.T) {
 	tm := New(4, 1)
 	tm.SetScrollbackLimit(2)
