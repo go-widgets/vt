@@ -1,0 +1,4 @@
+go test fuzz v1
+[]byte("\x1b[?47h鱙0")
+byte('\x00')
+byte('\v')

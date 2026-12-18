@@ -372,6 +372,12 @@ func (t *Term) Resize(cols, rows int) bool {
 			if c := &g[y][cols-1]; c.Wide == 1 { // its tail was cut off
 				*c = Cell{R: ' ', BG: c.BG}
 			}
+			// no row continues after a crop, so a spacer head is a plain blank
+			for x := range g[y] {
+				if g[y][x].Wide == spacerHead {
+					g[y][x].Wide = 0
+				}
+			}
 		}
 		return g
 	}
@@ -1097,6 +1103,12 @@ func (t *Term) deleteChars(n int) {
 	}
 	t.splitWide(t.y, t.x+n) // a wide character the deletion ends inside
 	row := t.g[t.y]
+	// The row stops continuing below, so its spacer head, which exists only
+	// at the end of a continued row, becomes an ordinary blank before the
+	// shift carries it into the middle of the row.
+	if row[t.cols-1].Wide == spacerHead {
+		row[t.cols-1].Wide = 0
+	}
 	copy(row[t.x:], row[t.x+n:])
 	// the vacated cells hold stale copies, so no widening fill here
 	b := t.blank()
