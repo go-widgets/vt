@@ -270,6 +270,15 @@ func btoi(b bool) int {
 // cursor is on the bottom row grows by pulling history back. The terminal's
 // current size is still the old one.
 func (t *Term) reflowMain(cols, rows int) {
+	if cols != t.cols || !t.reflow(cols, rows, true) {
+		t.reflow(cols, rows, false)
+	}
+}
+
+// reflow is reflowMain; with fast, and the width unchanged, only the newest
+// history is laid out again. It returns false, having changed nothing, when
+// that window is too short to fill a grown screen.
+func (t *Term) reflow(cols, rows int, fast bool) bool {
 	cx, cy, cwrap := t.x, t.y, t.wrap
 	if t.useAlt {
 		// modes 47 and 1047 do not save the cursor: the saved one may be stale
@@ -304,7 +313,7 @@ func (t *Term) reflowMain(cols, rows int) {
 	// With the width unchanged only the newest history can change: the rows a
 	// grown screen pulls back, and the line the first screen row continues.
 	m := t.sb.n
-	if cols == t.cols {
+	if fast {
 		m = min(m, rows)
 		for m < t.sb.n && t.sb.at(t.sb.n-m-1).wrapped {
 			m++
@@ -355,6 +364,9 @@ func (t *Term) reflowMain(cols, rows int) {
 		start = max(0, n-rows)
 	}
 	start = min(start, curRow)
+	if m < t.sb.n && start == 0 && n < rows {
+		return false // blank rows collapsed: older history may still fill the screen
+	}
 
 	t.sb.truncate(m)
 	for i := 0; i < start; i++ {
@@ -378,4 +390,5 @@ func (t *Term) reflowMain(cols, rows int) {
 		t.g = g
 		t.x, t.y, t.wrap = nx, ny, nwrap
 	}
+	return true
 }

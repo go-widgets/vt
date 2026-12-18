@@ -385,6 +385,20 @@ func TestHeightResizeKeepsCursorOnItsBlankRow(t *testing.T) {
 	}
 }
 
+func TestHeightGrowPullsPastCollapsedBlankRows(t *testing.T) {
+	// a wrapped chain ending in blank rows collapses when laid out again, so the
+	// newest rows alone do not fill the grown screen
+	tm := New(4, 1)
+	tm.WriteString("1\r\n2\r\n3\r\nabcd        \r\nq")
+	tm.Resize(4, 3)
+	if screen(tm) != "3\nabcd\nq\n" {
+		t.Fatalf("%q", screen(tm))
+	}
+	if x, y, _ := tm.Cursor(); x != 1 || y != 2 {
+		t.Fatalf("cursor %d,%d", x, y)
+	}
+}
+
 func TestHeightResizeLeavesOlderHistoryAlone(t *testing.T) {
 	tm := New(4, 2)
 	tm.WriteString("1111222233334444555566667777\r\n") // one wrapped line then a blank row
