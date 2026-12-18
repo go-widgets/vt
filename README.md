@@ -51,6 +51,17 @@ for y := 0; y < t.Rows(); y++ {
   EOT, ESC, DEL, ^C ^U ^Z...) by a space, then wraps bracketed paste or maps LF
   to CR. Keypad-key and mouse-event encoders are not there yet.
 
+- **Scrollback:** rows that scroll off the top of the main screen (not the
+  alternate one, and not inside a margin region that starts below the top) go
+  to a bounded history, as in ghostty's `PageList`: at most `ScrollbackLimit`
+  rows (default 10000, `SetScrollbackLimit`, at most 1000000) and a 16M-cell
+  budget; trailing blanks are not stored, the oldest row's buffer is reused.
+  `ScrollView`/`ViewOffset` move a view into it; `ViewRuns` and `ViewCell` read
+  what the view shows (a scrolled view stays on the same lines while output
+  arrives). `CSI 3 J` and a reset clear it. `Resize` reflows the main screen and
+  its history: wrapped rows are rejoined and re-split, wide characters stay
+  whole, the cursor stays on its character, and growing taller pulls history back.
+
 ## Origin
 
 It moved here from `internal/vt` of `github.com/go-slides/slides`, with its

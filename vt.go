@@ -127,14 +127,19 @@ type Term struct {
 	cols, rows int
 	main, alt  [][]Cell
 	g          [][]Cell
-	useAlt     bool
-	x, y       int
-	wrap       bool
-	p          pen
-	savedMain  savedCursor
-	savedAlt   savedCursor
-	top, bot   int
-	tabs       []bool
+	// wrapMain[y] and wrapAlt[y]: row y continues on row y+1 (it was left by
+	// autowrap), which a resize uses to reflow the line.
+	wrapMain, wrapAlt []bool
+	sb                scrollback
+	viewOff           int
+	useAlt            bool
+	x, y              int
+	wrap              bool
+	p                 pen
+	savedMain         savedCursor
+	savedAlt          savedCursor
+	top, bot          int
+	tabs              []bool
 
 	autowrap, origin, insert, cursorOn bool
 	charsets                           [2]byte // 'B' ASCII, '0' DEC special graphics
@@ -168,6 +173,7 @@ func New(cols, rows int) *Term {
 		return nil
 	}
 	t := &Term{cursorOn: true}
+	t.sb.limit = DefaultScrollback
 	t.alloc(cols, rows)
 	t.reset()
 	return t
@@ -177,6 +183,7 @@ func (t *Term) alloc(cols, rows int) {
 	t.cols, t.rows = cols, rows
 	t.main = t.grid(cols, rows)
 	t.alt = t.grid(cols, rows)
+	t.wrapMain, t.wrapAlt = make([]bool, rows), make([]bool, rows)
 	t.g = t.main
 	t.useAlt = false
 	t.dirty = make([]bool, rows)
@@ -203,6 +210,10 @@ func (t *Term) reset() {
 			}
 		}
 	}
+	clear(t.wrapMain)
+	clear(t.wrapAlt)
+	t.sb.clear()
+	t.viewOff = 0
 	t.g, t.useAlt = t.main, false
 	t.x, t.y, t.wrap = 0, 0, false
 	t.p = pen{}
@@ -242,6 +253,15 @@ func (t *Term) Cell(y, x int) Cell {
 // forgets them.
 func (t *Term) TakeDirty() []int {
 	var out []int
+	if t.ViewOffset() > 0 {
+		// the view shows history above the live rows: any change moves it
+		for _, d := range t.dirty {
+			if d {
+				t.markAll()
+				break
+			}
+		}
+	}
 	for y, d := range t.dirty {
 		if d {
 			out = append(out, y)
@@ -257,7 +277,10 @@ func (t *Term) markAll() {
 	}
 }
 
-// Resize changes the screen's size, keeping what fits at the top left; the
+// Resize changes the screen's size. The main screen and its scrollback are
+// reflowed to the new width (lines that autowrap joined are re-wrapped, the
+// cursor stays on its character, and rows that no longer fit go to
+// scrollback); the alternate screen keeps what fits at the top left. The
 // margins are reset and the cursor kept on the screen. A size outside the
 // limits is refused (false) and changes nothing.
 func (t *Term) Resize(cols, rows int) bool {
@@ -274,7 +297,9 @@ func (t *Term) Resize(cols, rows int) bool {
 		}
 		return g
 	}
-	t.main, t.alt = move(t.main), move(t.alt)
+	// the main screen and its history are reflowed, the alternate screen cropped
+	t.reflowMain(cols, rows)
+	t.alt, t.wrapAlt = move(t.alt), make([]bool, rows)
 	if t.useAlt {
 		t.g = t.alt
 	} else {
@@ -293,7 +318,9 @@ func (t *Term) Resize(cols, rows int) bool {
 	t.dirty = make([]bool, rows)
 	t.top, t.bot = 0, rows-1
 	t.x, t.y = min(t.x, cols-1), min(t.y, rows-1)
-	t.wrap = false
+	if t.useAlt {
+		t.wrap = false
+	}
 	t.markAll()
 	return true
 }
@@ -647,6 +674,7 @@ func (t *Term) csi(final byte) {
 	case 'P':
 		t.deleteChars(t.p1(0, 1))
 	case 'S':
+		t.scrollOut(t.p1(0, 1))
 		t.scrollUp(t.top, t.bot, t.p1(0, 1))
 	case 'T', '^':
 		t.scrollDown(t.top, t.bot, t.p1(0, 1))
@@ -794,6 +822,7 @@ func (t *Term) moveY(n int) {
 func (t *Term) index() {
 	t.wrap = false
 	if t.y == t.bot {
+		t.scrollOut(1)
 		t.scrollUp(t.top, t.bot, 1)
 	} else if t.y < t.rows-1 {
 		t.y++
@@ -821,6 +850,9 @@ func (t *Term) fill(y, x0, x1 int) {
 	for x := x0; x < x1; x++ {
 		row[x] = b
 	}
+	if x1 == t.cols {
+		t.wraps()[y] = false // what the row continued into is gone
+	}
 	t.dirty[y] = true
 	t.work += uint64(x1 - x0)
 }
@@ -841,6 +873,8 @@ func (t *Term) eraseDisplay(mode int) {
 		for y := 0; y < t.rows; y++ {
 			t.fill(y, 0, t.cols)
 		}
+	case 3:
+		t.ClearScrollback()
 	}
 }
 
@@ -855,10 +889,29 @@ func (t *Term) eraseLine(mode int) {
 	}
 }
 
+// scrollOut hands the n top rows to scrollback before the scroll region
+// scrolls up by n: only a region that starts at the top of the main screen
+// produces history (ghostty, Terminal.index).
+func (t *Term) scrollOut(n int) {
+	if t.top == 0 && !t.useAlt {
+		t.pushScrollback(min(n, t.bot+1))
+	}
+}
+
+// wraps is the wrap flags of the screen in use.
+func (t *Term) wraps() []bool {
+	if t.useAlt {
+		return t.wrapAlt
+	}
+	return t.wrapMain
+}
+
 func (t *Term) scrollUp(top, bot, n int) {
 	n = min(n, bot-top+1)
+	w := t.wraps()
 	for y := top; y <= bot-n; y++ {
 		copy(t.g[y], t.g[y+n])
+		w[y] = w[y+n]
 		t.dirty[y] = true
 	}
 	for y := bot - n + 1; y <= bot; y++ {
@@ -869,8 +922,10 @@ func (t *Term) scrollUp(top, bot, n int) {
 
 func (t *Term) scrollDown(top, bot, n int) {
 	n = min(n, bot-top+1)
+	w := t.wraps()
 	for y := bot; y >= top+n; y-- {
 		copy(t.g[y], t.g[y-n])
+		w[y] = w[y-n]
 		t.dirty[y] = true
 	}
 	for y := top; y < top+n; y++ {
@@ -939,6 +994,7 @@ func (t *Term) printUnicode(r rune) {
 		t.wrap = false
 		if t.autowrap {
 			t.x = 0
+			t.wraps()[t.y] = true
 			t.index()
 		}
 	}
@@ -948,6 +1004,8 @@ func (t *Term) printUnicode(r rune) {
 		} else {
 			// a wide character that does not fit goes to the next line
 			t.fill(t.y, t.x, t.cols)
+			t.g[t.y][t.cols-1].Wide = spacerHead
+			t.wraps()[t.y] = true
 			t.x = 0
 			t.index()
 		}
@@ -1139,7 +1197,10 @@ func (t *Term) Runs(y int) []Run {
 	if y < 0 || y >= t.rows {
 		return nil
 	}
-	row := t.g[y]
+	return runsOf(t.g[y])
+}
+
+func runsOf(row []Cell) []Run {
 	end := len(row)
 	for end > 0 && blankCell(row[end-1]) {
 		end--
