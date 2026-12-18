@@ -16,28 +16,40 @@ var maxTextBytes = 16 << 20
 // line, then come the rows of the live screen; Col is the column. On the
 // alternate screen, which keeps no scrollback, Line 0 is the top row.
 //
-// A Pos is valid until the lines move: when the history evicts its oldest line
-// (see Evicted) every Line shifts down by one, and Resize reflows the lines and
-// renumbers them, so a host drops its selection on Resize.
+// A Pos is valid until the lines move: when a line leaves the numbering from
+// the top (see Evicted) every Line shifts down by one, and Resize reflows the
+// lines and renumbers them, so a host drops its selection on Resize.
 type Pos struct{ Line, Col int }
 
 // ViewPos is the Pos of the cell at row, col of the view (what ViewCell shows):
 // it honours ViewOffset, so a view scrolled into history maps to history lines,
 // and the alternate screen, which has no history, maps row to Line directly. A
 // host must use it rather than add ScrollbackLen itself, which is wrong on the
-// alternate screen. A row or col outside the view is clamped by Text.
+// alternate screen. A row or col outside the view is clamped to it (before any
+// arithmetic, so a huge value cannot overflow into another line).
 func (t *Term) ViewPos(row, col int) Pos {
+	row, col = max(0, min(row, t.rows-1)), max(0, min(col, t.cols-1))
 	if t.useAlt {
 		return Pos{row, col}
 	}
 	return Pos{t.sb.n - t.viewOff + row, col}
 }
 
-// Evicted counts, since the start, the lines dropped from the top of the
-// history: by the scrollback limit, by the cell budget, by ClearScrollback (or
-// ED 3, or a full reset) and by SetScrollbackLimit. It only grows. A host that
-// keeps a selection subtracts the growth of Evicted from each Pos.Line to keep
-// it on the same text (a line that falls below 0 is gone).
+// Evicted counts, since the start, the lines that left the top of the line
+// numbering, each one shifting the Pos.Line of every line after it down by one:
+// lines dropped by the scrollback limit, by the cell budget, by ClearScrollback
+// (or ED 3, or a full reset) and by SetScrollbackLimit, and lines that scroll
+// off the top of the main screen when the limit is 0 (there is no history to
+// receive them). It only grows. A host that keeps a selection subtracts the
+// growth of Evicted from each Pos.Line to keep it on the same text (a line that
+// falls below 0 is gone).
+//
+// Evicted does NOT move when the text at a Pos changes without any Line
+// numbering shift: scrolling inside a partial scroll region (DECSTBM that does
+// not span the whole screen), anything on the alternate screen (it keeps no
+// history, a scroll there rewrites rows in place), and ordinary writes. For
+// those the content at a Pos changes under the host, so a host that must not
+// copy stale text also compares Version before and after.
 func (t *Term) Evicted() uint64 { return t.sb.evicted }
 
 // Before reports whether p comes before q in reading order.
@@ -89,8 +101,9 @@ func (t *Term) lineAt(i int) ([]Cell, bool) {
 //     end of a wrapped row) writes nothing.
 //
 // The cost is that of the cells selected plus one step per line, and the
-// result is cut at 16 MiB (a character boundary), the walk stopping there. An
-// empty history position yields "".
+// result is cut at 16 MiB (a character boundary); the walk stops at the first
+// non-blank cell met once the cap is reached (the blanks before it are only
+// counted, never written). An empty history position yields "".
 func (t *Term) Text(from, to Pos) string {
 	if to.Before(from) {
 		from, to = to, from
@@ -121,6 +134,9 @@ func (t *Term) Text(from, to Pos) string {
 			}
 			if c.R == ' ' || c.R == 0 || c.A&Hidden != 0 {
 				pend++
+				if c.Wide == 1 {
+					pend++ // a concealed wide character still takes two columns
+				}
 				continue
 			}
 			for ; pendNL > 0 && len(out) < maxTextBytes; pendNL-- {

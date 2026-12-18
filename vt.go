@@ -1359,7 +1359,19 @@ func Width(r rune) int {
 	case r < 0xad:
 		return 1
 	case unicode.Is(unicode.Cf, r):
-		return 0 // a format character shows nothing (bidi marks, joiners, tags, ...)
+		// A format character shows nothing (bidi marks, joiners, tags, ...),
+		// except the few that are not Default_Ignorable_Code_Point: Ghostty
+		// (src/build/uucode_config.zig:119-122, via uucode's wcwidth_standalone
+		// in components.zig) gives the soft hyphen width 1 and keeps the
+		// Prepend code points (the prepended concatenation marks) at their
+		// standalone width, 1; the interlinear annotation marks and the Egyptian
+		// format controls are not ignorable either.
+		if r == 0xad || r >= 0x600 && r <= 0x605 || r == 0x6dd || r == 0x70f ||
+			r == 0x890 || r == 0x891 || r == 0x8e2 || r == 0x110bd || r == 0x110cd ||
+			r >= 0xfff9 && r <= 0xfffb || r >= 0x13430 && r <= 0x1343f {
+			return 1
+		}
+		return 0
 	case r < 0x300:
 		return 1
 	case r >= 0x300 && r <= 0x36f, r >= 0x200b && r <= 0x200f, r >= 0x20d0 && r <= 0x20ff,

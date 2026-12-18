@@ -69,6 +69,7 @@ func (s *scrollback) push(row []Cell, wrapped bool) {
 		}
 	}
 	if s.limit == 0 {
+		s.evicted++ // the line leaves the numbering at once: the rows below shift up
 		return
 	}
 	if s.n == len(s.lines) {

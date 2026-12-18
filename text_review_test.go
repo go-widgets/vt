@@ -138,13 +138,22 @@ func TestTextCapPendingBlanks(t *testing.T) {
 // Fix 7: every format character has width 0 and is not stored.
 func TestWidthFormatCharacters(t *testing.T) {
 	for r := rune(0); r <= unicode.MaxRune; r++ {
-		if unicode.Is(unicode.Cf, r) && Width(r) != 0 {
-			t.Fatalf("Width(%U) = %d, want 0", r, Width(r))
+		if !unicode.Is(unicode.Cf, r) {
+			continue
+		}
+		want := 0
+		switch {
+		case r == 0xad, r >= 0x600 && r <= 0x605, r == 0x6dd, r == 0x70f, r == 0x890, r == 0x891,
+			r == 0x8e2, r == 0x110bd, r == 0x110cd, r >= 0xfff9 && r <= 0xfffb, r >= 0x13430 && r <= 0x1343f:
+			want = 1 // not default-ignorable: Ghostty gives them their standalone width
+		}
+		if Width(r) != want {
+			t.Fatalf("Width(%U) = %d, want %d", r, Width(r), want)
 		}
 	}
 	tm := New(40, 1)
 	s := "a"
-	for _, r := range []rune{0x2066, 0x2069, 0x61c, 0x2060, 0x2064, 0x206a, 0x206f, 0xfff9, 0xfffb, 0xad, 0xe0041} {
+	for _, r := range []rune{0x2066, 0x2069, 0x202a, 0x202e, 0x61c, 0x2060, 0x2064, 0x206a, 0x206f, 0xe0041} {
 		s += string(r)
 	}
 	tm.WriteString(s + "b")
