@@ -149,7 +149,15 @@ func TestSelectionClearedByWrite(t *testing.T) {
 		}
 		holds(t, tm, "cdef\nghijkl\nmnop")
 	}
-	tm := set()
+	// rows outside the selection change under it without clearing it
+	tm := New(10, 4)
+	tm.WriteString("abc\r\ndef\r\nghi")
+	tm.SetSelection(Pos{1, 0}, Pos{1, 2})
+	tm.WriteString("\x1b[1;1HX\x1b[3;1HY\x1b[4;1HZ")
+	if tm.SelectionText() != "def" {
+		t.Errorf("a write outside the selection cleared it: %q", tm.SelectionText())
+	}
+	tm = set()
 	tm.Resize(8, 3)
 	if _, _, ok := tm.Selection(); ok {
 		t.Error("Resize kept the selection")
