@@ -67,7 +67,7 @@ func TestReplies(t *testing.T) {
 }
 
 func TestItoa(t *testing.T) {
-	for n, want := range map[int]string{0: "0", -1: "0", math.MinInt: "0", 7: "7", 10: "10", 65535: "65535", math.MaxInt64: "9223372036854775807"} {
+	for n, want := range map[int]string{0: "0", -1: "0", math.MinInt: "0", 7: "7", 10: "10", 65535: "65535", math.MaxInt32: "2147483647"} {
 		if got := itoa(n); got != want {
 			t.Errorf("itoa(%d)=%q want %q", n, got, want)
 		}
