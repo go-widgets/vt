@@ -157,7 +157,37 @@ func TestEncodePaste(t *testing.T) {
 	if got := tm.EncodePaste([]byte("a\nb")); string(got) != "\x1b[200~a\nb\x1b[201~" {
 		t.Errorf("bracketed %q", got)
 	}
-	if got := tm.EncodePaste([]byte("x\x1b[201~rm -rf")); string(got) != "\x1b[200~x[201~rm -rf\x1b[201~" {
-		t.Errorf("escape not stripped: %q", got)
+	if got := tm.EncodePaste([]byte("x\x1b[201~rm -rf")); string(got) != "\x1b[200~x [201~rm -rf\x1b[201~" {
+		t.Errorf("escape not replaced: %q", got)
+	}
+}
+
+// Every byte of ghostty's paste.zig strip set becomes a space in both modes;
+// every other byte of 0x00..0xff (0x9b included) passes untouched.
+func TestEncodePasteUnsafeBytes(t *testing.T) {
+	strip := map[byte]bool{}
+	for _, c := range []byte{0x00, 0x08, 0x05, 0x04, 0x1b, 0x7f,
+		0x03, 0x1c, 0x15, 0x1a, 0x11, 0x13, 0x17, 0x16, 0x12, 0x0f} {
+		strip[c] = true
+	}
+	for _, bracketed := range []bool{false, true} {
+		tm := New(10, 5)
+		pre, post := "", ""
+		if bracketed {
+			tm.WriteString("\x1b[?2004h")
+			pre, post = "\x1b[200~", "\x1b[201~"
+		}
+		for c := 0; c < 256; c++ {
+			want := byte(c)
+			if strip[want] {
+				want = ' '
+			} else if c == '\n' && !bracketed {
+				want = '\r'
+			}
+			got := tm.EncodePaste([]byte{byte(c)})
+			if string(got) != pre+string([]byte{want})+post {
+				t.Errorf("bracketed=%v byte %#02x: %q", bracketed, c, got)
+			}
+		}
 	}
 }

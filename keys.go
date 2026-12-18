@@ -136,28 +136,45 @@ func EncodeText(r rune, m Mod) []byte {
 	return alt(m, utf8.AppendRune(nil, r))
 }
 
-// EncodePaste is what to write to the pty for pasted text. With bracketed
-// paste on (?2004) it wraps the text in ESC[200~ ... ESC[201~ after removing
-// every ESC byte so the text cannot end the bracket itself (the 8-bit C1 form
-// needs no filter: a byte 0x9b is only a UTF-8 continuation here);
-// otherwise line feeds become carriage returns, as xterm does.
+// unsafePaste marks the bytes xterm replaces by a space in any text insertion,
+// bracketed or not; the set is ghostty's src/input/paste.zig:54-77 (MIT,
+// ghostty@18a63623): NUL, BS, ENQ, EOT, ESC, DEL and the termios control
+// characters a pty line discipline acts on (^C ^\ ^U ^Z ^Q ^S ^W ^V ^R ^O).
+var unsafePaste = func() (s [256]bool) {
+	for _, c := range []byte{0x00, 0x08, 0x05, 0x04, 0x1b, 0x7f,
+		0x03, 0x1c, 0x15, 0x1a, 0x11, 0x13, 0x17, 0x16, 0x12, 0x0f} {
+		s[c] = true
+	}
+	return
+}()
+
+// EncodePaste is what to write to the pty for pasted text. Every byte of
+// unsafePaste becomes a space, in both modes, so pasted text can neither end
+// the bracket nor inject a signal or an escape sequence (ghostty
+// paste.zig:83-99). With bracketed paste on (?2004) the text is then wrapped in
+// ESC[200~ ... ESC[201~ (paste.zig:101-107); otherwise line feeds become
+// carriage returns, as xterm does (paste.zig:109-116).
+//
+// A lone byte 0x9b (8-bit C1 CSI) is not filtered, as in ghostty: the text is
+// UTF-8, where 0x9b is a continuation byte, and a terminal in UTF-8 mode, this
+// package included, does not read it as C1.
 func (t *Term) EncodePaste(text []byte) []byte {
-	if !t.Has(ModeBracketedPaste) {
-		out := make([]byte, 0, len(text))
-		for _, c := range text {
-			if c == '\n' {
-				c = '\r'
-			}
-			out = append(out, c)
-		}
-		return out
-	}
+	bracketed := t.Has(ModeBracketedPaste)
 	out := make([]byte, 0, len(text)+12)
-	out = append(out, "\x1b[200~"...)
-	for _, c := range text {
-		if c != 0x1b {
-			out = append(out, c)
-		}
+	if bracketed {
+		out = append(out, "\x1b[200~"...)
 	}
-	return append(out, "\x1b[201~"...)
+	for _, c := range text {
+		switch {
+		case unsafePaste[c]:
+			c = ' '
+		case c == '\n' && !bracketed:
+			c = '\r'
+		}
+		out = append(out, c)
+	}
+	if bracketed {
+		out = append(out, "\x1b[201~"...)
+	}
+	return out
 }

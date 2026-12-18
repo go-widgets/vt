@@ -47,7 +47,8 @@ for y := 0; y < t.Rows(); y++ {
   flags query (`CSI ? u`, answered `0`), to be written back to the pty.
 - **Keys and paste:** `Term.EncodeKey` and `EncodeText` give the xterm bytes for a
   key (SS3 under DECCKM, `CSI 1;mod X`, tilde keys, F1-F12, Alt as ESC prefix);
-  `Term.EncodePaste` wraps bracketed paste (stripping embedded ESC) or maps LF
+  `Term.EncodePaste` replaces the bytes xterm and ghostty refuse (NUL, BS, ENQ,
+  EOT, ESC, DEL, ^C ^U ^Z...) by a space, then wraps bracketed paste or maps LF
   to CR. Keypad-key and mouse-event encoders are not there yet.
 
 ## Origin

@@ -51,8 +51,13 @@ func (t *Term) Has(m Mode) bool { return t.modes&m == m }
 
 // SetReply sets the function that receives the answers to the queries the
 // stream makes (DA1, DSR, DECRQM, the kitty flags query), to be written to the
-// pty. f is called from Write, with a slice it must not keep. nil, the
-// default, drops the answers.
+// pty. f is called synchronously from inside Write, on the writer's
+// goroutine, with a slice it must not keep: it must not block (a blocked reply
+// stalls the terminal, and a program that waits for the answer before reading
+// more would deadlock) and must not call back into the Term. Queue the bytes
+// and return, or write to a pty with a deadline. Each query answers with at
+// most a few dozen bytes, but a stream may hold many queries: bounding the
+// total is for f. nil, the default, drops the answers.
 func (t *Term) SetReply(f func([]byte)) { t.reply = f }
 
 func (t *Term) answer(s string) {
