@@ -340,6 +340,63 @@ func TestReflowDropsTrailingBlankRows(t *testing.T) {
 	}
 }
 
+func TestResizeWithStaleSavedCursor(t *testing.T) {
+	// ?47h does not save the cursor, so the one saved earlier may be off screen
+	tm := New(10, 10)
+	tm.WriteString("\x1b[9;9H\x1b7")
+	tm.Resize(10, 5)
+	tm.WriteString("\x1b[?47h")
+	tm.Resize(10, 3)
+	tm.Resize(4, 3)
+	tm.WriteString("\x1b[?47l")
+	if x, y, _ := tm.Cursor(); x < 0 || x >= 4 || y < 0 || y >= 3 {
+		t.Fatalf("cursor %d,%d", x, y)
+	}
+	tm = New(10, 3)
+	tm.WriteString("\x1b[?47h")
+	tm.savedMain.x, tm.savedMain.y = -3, -3
+	tm.Resize(5, 2)
+}
+
+func TestHeightResizeKeepsCursorOnItsBlankRow(t *testing.T) {
+	// a line of exactly cols characters, the cursor on the empty row after it
+	tm := New(4, 4)
+	tm.WriteString("abcd\r\n")
+	if x, y, _ := tm.Cursor(); x != 0 || y != 1 {
+		t.Fatal("setup")
+	}
+	tm.Resize(4, 6)
+	if x, y, _ := tm.Cursor(); x != 0 || y != 1 || tm.wrap {
+		t.Fatalf("cursor %d,%d wrap %v", x, y, tm.wrap)
+	}
+	tm = New(4, 4)
+	tm.WriteString("abcd\x1b[2;1H") // wrap flag unset by the move; make a real continuation
+	tm.WriteString("\x1b[1;4Hef")   // writes e at col 4 (pending wrap), f on row 2
+	tm.WriteString("\x1b[2;1H\x1b[K\x1b[1;1H\x1b[2;1H")
+	tm.Resize(4, 6)
+	if x, y, _ := tm.Cursor(); x != 0 || y != 1 {
+		t.Fatalf("cursor on a blank continuation row: %d,%d", x, y)
+	}
+	tm = New(4, 3)
+	tm.WriteString("abcdefgh\r\n") // wrapped line, cursor below it
+	tm.Resize(4, 5)
+	if x, y, _ := tm.Cursor(); x != 0 || y != 2 {
+		t.Fatalf("cursor %d,%d", x, y)
+	}
+}
+
+func TestHeightResizeLeavesOlderHistoryAlone(t *testing.T) {
+	tm := New(4, 2)
+	tm.WriteString("1111222233334444555566667777\r\n") // one wrapped line then a blank row
+	tm.WriteString("x\r\ny")
+	before := hist(tm)
+	tm.Resize(4, 3)
+	tm.Resize(4, 2)
+	if hist(tm) != before {
+		t.Fatalf("%q != %q", hist(tm), before)
+	}
+}
+
 func TestReflowDanglingWrapFlag(t *testing.T) {
 	// the row below a wrapped row was erased: the flag stays, the line just ends
 	tm := New(3, 3)

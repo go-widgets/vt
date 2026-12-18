@@ -81,6 +81,16 @@ func (s *scrollback) push(row []Cell, wrapped bool) {
 	s.cells += end
 }
 
+// truncate drops the m newest lines.
+func (s *scrollback) truncate(m int) {
+	for ; m > 0; m-- {
+		l := s.at(s.n - 1)
+		s.cells -= len(l.cells)
+		*l = sbLine{}
+		s.n--
+	}
+}
+
 func (s *scrollback) clear() {
 	s.lines, s.head, s.n, s.cells = nil, 0, 0, 0
 }
@@ -262,7 +272,9 @@ func btoi(b bool) int {
 func (t *Term) reflowMain(cols, rows int) {
 	cx, cy, cwrap := t.x, t.y, t.wrap
 	if t.useAlt {
+		// modes 47 and 1047 do not save the cursor: the saved one may be stale
 		cx, cy, cwrap = t.savedMain.x, t.savedMain.y, t.savedMain.wrap
+		cx, cy = max(0, min(cx, t.cols-1)), max(0, min(cy, t.rows-1))
 	}
 	last := cy
 	for y := t.rows - 1; y > cy; y-- {
@@ -277,18 +289,28 @@ func (t *Term) reflowMain(cols, rows int) {
 		curLine    = -1
 		curOff     int
 		screenLine int
+		keep       int // cells the cursor's line must keep: the cursor cell is one
 	)
 	row := func(r []Cell, wrapped bool) {
 		cur = append(cur, r...)
 		if !wrapped {
 			end := len(cur)
-			for end > 0 && blankCell(cur[end-1]) {
+			for end > keep && blankCell(cur[end-1]) {
 				end--
 			}
-			lines, cur = append(lines, cur[:end]), nil
+			lines, cur, keep = append(lines, cur[:end]), nil, 0
 		}
 	}
-	for i := 0; i < t.sb.n; i++ {
+	// With the width unchanged only the newest history can change: the rows a
+	// grown screen pulls back, and the line the first screen row continues.
+	m := t.sb.n
+	if cols == t.cols {
+		m = min(m, rows)
+		for m < t.sb.n && t.sb.at(t.sb.n-m-1).wrapped {
+			m++
+		}
+	}
+	for i := t.sb.n - m; i < t.sb.n; i++ {
 		l := t.sb.at(i)
 		row(l.cells, l.wrapped)
 	}
@@ -296,6 +318,11 @@ func (t *Term) reflowMain(cols, rows int) {
 	for y := 0; y <= last; y++ {
 		if y == cy {
 			curLine, curOff = len(lines), len(cur)+cx+btoi(cwrap)
+			if rowBlank(t.main[y]) {
+				// an empty row continuing a wrapped one: the cursor is on it, not
+				// at the end of the row above
+				keep = len(cur) + cx + 1
+			}
 		}
 		row(t.main[y], t.wrapMain[y])
 	}
@@ -329,7 +356,7 @@ func (t *Term) reflowMain(cols, rows int) {
 	}
 	start = min(start, curRow)
 
-	t.sb.clear()
+	t.sb.truncate(m)
 	for i := 0; i < start; i++ {
 		t.sb.push(all[i], wr[i])
 	}
