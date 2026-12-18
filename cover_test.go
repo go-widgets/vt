@@ -89,9 +89,16 @@ func TestSequencesAndStates(t *testing.T) {
 		{"leaving the alternate screen twice is a no-op", "ab\x1b[?1049l", "ab\n", 5, 1},
 	}
 	for _, c := range cases {
-		if got := screen(fed(c.cols, c.rows, c.in)); got != c.want {
-			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
-		}
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("%s: %q panicked: %v", c.name, c.in, r)
+				}
+			}()
+			if got := screen(fed(c.cols, c.rows, c.in)); got != c.want {
+				t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+			}
+		}()
 	}
 }
 

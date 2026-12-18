@@ -159,12 +159,31 @@ type Term struct {
 	utfLo   byte // the range the next continuation byte must fall in
 	utfHi   byte
 
-	dirty []bool
+	dirty []span // per row, the columns changed since the damage was cleared
+	full  bool   // the whole screen must be redrawn
 	work  uint64
 
 	modes Mode
 	reply func([]byte)
 }
+
+// span is the columns [lo, hi) of a row that changed; lo == hi is a clean row.
+// uint16 holds MaxCols.
+type span struct{ lo, hi uint16 }
+
+// Damage is how much of the screen changed since the damage was last cleared,
+// with the same three states as Ghostty's render state.
+type Damage uint8
+
+const (
+	// DamageNone: nothing to redraw.
+	DamageNone Damage = iota
+	// DamagePartial: redraw the rows DirtyRows lists, each within DirtySpan.
+	DamagePartial
+	// DamageFull: redraw everything (a scroll of the whole screen, resize,
+	// reset, screen switch). A scroll inside margins is Partial.
+	DamageFull
+)
 
 // New is a blank screen of cols by rows, or nil when either is outside
 // 1..MaxCols and 1..MaxRows.
@@ -186,7 +205,7 @@ func (t *Term) alloc(cols, rows int) {
 	t.wrapMain, t.wrapAlt = make([]bool, rows), make([]bool, rows)
 	t.g = t.main
 	t.useAlt = false
-	t.dirty = make([]bool, rows)
+	t.dirty = make([]span, rows)
 	t.tabs = make([]bool, cols)
 }
 
@@ -238,7 +257,8 @@ func (t *Term) Rows() int { return t.rows }
 // Cursor is the cursor's position (0-based) and whether it is shown.
 func (t *Term) Cursor() (x, y int, visible bool) { return t.x, t.y, t.cursorOn }
 
-// Work is the number of cells the stream has made the emulator touch.
+// Work is the number of cells the stream has made the emulator touch, a row's
+// damage record counting as one.
 func (t *Term) Work() uint64 { return t.work }
 
 // Cell returns the cell at row y, column x; the blank cell outside the screen.
@@ -249,31 +269,86 @@ func (t *Term) Cell(y, x int) Cell {
 	return t.g[y][x]
 }
 
+// Damage says how much of the screen changed since the damage was last
+// cleared. The cursor is not damage: a host draws it from Cursor, as Ghostty's
+// renderer does.
+func (t *Term) Damage() Damage {
+	if t.full {
+		return DamageFull
+	}
+	for _, s := range t.dirty {
+		if s.hi > s.lo {
+			return DamagePartial
+		}
+	}
+	return DamageNone
+}
+
+// DirtyRows appends the rows changed since the damage was last cleared, in
+// order, to dst[:0] and returns it; it allocates nothing when dst has the
+// capacity. It clears nothing. Under DamageFull a host redraws every row,
+// whatever this lists.
+func (t *Term) DirtyRows(dst []int) []int {
+	dst = dst[:0]
+	for y, s := range t.dirty {
+		if s.hi > s.lo {
+			dst = append(dst, y)
+		}
+	}
+	return dst
+}
+
+// DirtySpan is the columns [x0, x1) of row y changed since the damage was last
+// cleared; x0 == x1 when the row is clean or outside the screen. Outside the
+// span the row is as it was, so a host may redraw only that part of it.
+func (t *Term) DirtySpan(y int) (x0, x1 int) {
+	if y < 0 || y >= t.rows {
+		return 0, 0
+	}
+	s := t.dirty[y]
+	return int(s.lo), int(s.hi)
+}
+
+// ClearDamage forgets the damage: a host calls it once it has redrawn.
+func (t *Term) ClearDamage() {
+	clear(t.dirty)
+	t.full = false
+}
+
 // TakeDirty returns the rows changed since the last call, in order, and
-// forgets them.
+// clears the damage. It allocates; DirtyRows and ClearDamage do not.
 func (t *Term) TakeDirty() []int {
-	var out []int
-	if t.ViewOffset() > 0 {
-		// the view shows history above the live rows: any change moves it
-		for _, d := range t.dirty {
-			if d {
-				t.markAll()
-				break
-			}
-		}
-	}
-	for y, d := range t.dirty {
-		if d {
-			out = append(out, y)
-			t.dirty[y] = false
-		}
-	}
+	out := t.DirtyRows(nil)
+	t.ClearDamage()
 	return out
 }
 
+// mark records that columns [x0, x1) of row y changed; x0 < x1. While the view
+// is scrolled back into history, a live row is shown elsewhere on the screen, or
+// not at all, so any change is Full damage (vt#8 did the same in TakeDirty).
+// Under Full every span already covers its whole row: nothing to record.
+func (t *Term) mark(y, x0, x1 int) {
+	if t.full {
+		return
+	}
+	if t.ViewOffset() > 0 {
+		t.markAll()
+		return
+	}
+	s := &t.dirty[y]
+	if s.hi == s.lo {
+		s.lo, s.hi = uint16(x0), uint16(x1)
+		return
+	}
+	s.lo, s.hi = min(s.lo, uint16(x0)), max(s.hi, uint16(x1))
+}
+
+// markAll damages the whole screen. It touches a span per row, which Work counts.
 func (t *Term) markAll() {
+	t.full = true
+	t.work += uint64(len(t.dirty))
 	for i := range t.dirty {
-		t.dirty[i] = true
+		t.dirty[i] = span{0, uint16(t.cols)}
 	}
 }
 
@@ -294,6 +369,9 @@ func (t *Term) Resize(cols, rows int) bool {
 		g := t.grid(cols, rows)
 		for y := 0; y < rows && y < len(old); y++ {
 			copy(g[y], old[y])
+			if c := &g[y][cols-1]; c.Wide == 1 { // its tail was cut off
+				*c = Cell{R: ' ', BG: c.BG}
+			}
 		}
 		return g
 	}
@@ -315,7 +393,7 @@ func (t *Term) Resize(cols, rows int) bool {
 			t.tabs[i] = i%8 == 0
 		}
 	}
-	t.dirty = make([]bool, rows)
+	t.dirty = make([]span, rows)
 	t.top, t.bot = 0, rows-1
 	t.x, t.y = min(t.x, cols-1), min(t.y, rows-1)
 	if t.useAlt {
@@ -846,6 +924,13 @@ func (t *Term) fill(y, x0, x1 int) {
 		return
 	}
 	row := t.g[y]
+	// erasing half of a wide character erases the other half too
+	if x0 > 0 && row[x0].Wide == 2 {
+		x0--
+	}
+	if x1 < t.cols && row[x1].Wide == 2 {
+		x1++
+	}
 	b := t.blank()
 	for x := x0; x < x1; x++ {
 		row[x] = b
@@ -853,7 +938,7 @@ func (t *Term) fill(y, x0, x1 int) {
 	if x1 == t.cols {
 		t.wraps()[y] = false // what the row continued into is gone
 	}
-	t.dirty[y] = true
+	t.mark(y, x0, x1)
 	t.work += uint64(x1 - x0)
 }
 
@@ -906,13 +991,24 @@ func (t *Term) wraps() []bool {
 	return t.wrapMain
 }
 
+// scrolled records a scroll of rows top..bot: every row moved when they are
+// the whole screen, which is Full damage, as Ghostty redraws all when its
+// viewport moves (render.zig); inside margins only the region's rows are
+// marked, whole, by the caller.
+func (t *Term) scrolled(top, bot int) {
+	if top == 0 && bot == t.rows-1 {
+		t.markAll()
+	}
+}
+
 func (t *Term) scrollUp(top, bot, n int) {
 	n = min(n, bot-top+1)
+	t.scrolled(top, bot)
 	w := t.wraps()
 	for y := top; y <= bot-n; y++ {
 		copy(t.g[y], t.g[y+n])
 		w[y] = w[y+n]
-		t.dirty[y] = true
+		t.mark(y, 0, t.cols)
 	}
 	for y := bot - n + 1; y <= bot; y++ {
 		t.fill(y, 0, t.cols)
@@ -922,11 +1018,12 @@ func (t *Term) scrollUp(top, bot, n int) {
 
 func (t *Term) scrollDown(top, bot, n int) {
 	n = min(n, bot-top+1)
+	t.scrolled(top, bot)
 	w := t.wraps()
 	for y := bot; y >= top+n; y-- {
 		copy(t.g[y], t.g[y-n])
 		w[y] = w[y-n]
-		t.dirty[y] = true
+		t.mark(y, 0, t.cols)
 	}
 	for y := top; y < top+n; y++ {
 		t.fill(y, 0, t.cols)
@@ -950,20 +1047,64 @@ func (t *Term) deleteLines(n int) {
 	t.x, t.wrap = 0, false
 }
 
+// splitWide blanks both halves of the wide character whose tail is at column
+// x of row y, which a shift starting at x would cut in two; it reports
+// whether there was one. The caller marks the damage, column x-1 included.
+func (t *Term) splitWide(y, x int) bool {
+	row := t.g[y]
+	if x <= 0 || x >= t.cols || row[x].Wide != 2 {
+		return false
+	}
+	row[x-1] = Cell{R: ' ', BG: row[x-1].BG}
+	row[x] = Cell{R: ' ', BG: row[x].BG}
+	return true
+}
+
+// shiftRight moves cells [x, cols-n) of row y n columns right and blanks
+// [x, x+n), first breaking the wide characters the cursor or the right edge
+// would cut. It returns the first column it changed; the shift changes every
+// column from there to the edge.
+func (t *Term) shiftRight(y, x, n int) int {
+	x0 := x
+	if t.splitWide(y, x) {
+		x0--
+	}
+	t.splitWide(y, t.cols-n) // a wide character pushed half off the edge
+	row := t.g[y]
+	copy(row[x+n:], row[x:t.cols-n])
+	b := t.blank()
+	for i := x; i < x+n; i++ {
+		row[i] = b
+	}
+	t.work += uint64(t.cols - x)
+	return x0
+}
+
 func (t *Term) insertChars(n int) {
 	n = min(n, t.cols-t.x)
-	row := t.g[t.y]
-	copy(row[t.x+n:], row[t.x:t.cols-n])
-	t.fill(t.y, t.x, t.x+n)
-	t.work += uint64(t.cols - t.x)
+	t.mark(t.y, t.shiftRight(t.y, t.x, n), t.cols)
+	if t.x+n == t.cols {
+		t.wraps()[t.y] = false // the row's end is blank: it no longer continues
+	}
 	t.wrap = false
 }
 
 func (t *Term) deleteChars(n int) {
 	n = min(n, t.cols-t.x)
+	x0 := t.x
+	if t.splitWide(t.y, t.x) {
+		x0--
+	}
+	t.splitWide(t.y, t.x+n) // a wide character the deletion ends inside
 	row := t.g[t.y]
 	copy(row[t.x:], row[t.x+n:])
-	t.fill(t.y, t.cols-n, t.cols)
+	// the vacated cells hold stale copies, so no widening fill here
+	b := t.blank()
+	for x := t.cols - n; x < t.cols; x++ {
+		row[x] = b
+	}
+	t.wraps()[t.y] = false // the row's end is blank: it no longer continues
+	t.mark(t.y, x0, t.cols)
 	t.work += uint64(t.cols - t.x)
 	t.wrap = false
 }
@@ -1009,34 +1150,37 @@ func (t *Term) printUnicode(r rune) {
 			t.x = 0
 			t.index()
 		}
-		if t.x < 0 || t.x+w > t.cols {
+		if t.x+w > t.cols {
 			return
 		}
 	}
 	row := t.g[t.y]
+	x0, x1 := t.x, t.x+w // the columns this character changes
 	if t.insert {
-		copy(row[t.x+w:], row[t.x:t.cols-w])
-		t.work += uint64(t.cols - t.x)
+		x0, x1 = t.shiftRight(t.y, t.x, w), t.cols
 	}
 	// overwriting half of a wide character blanks the other half
 	if row[t.x].Wide == 2 && t.x > 0 {
 		row[t.x-1] = Cell{R: ' ', BG: row[t.x-1].BG}
+		x0 = t.x - 1
 	}
 	if row[t.x].Wide == 1 && t.x+1 < t.cols {
 		row[t.x+1] = Cell{R: ' ', BG: row[t.x+1].BG}
+		x1 = max(x1, t.x+2)
 	}
 	c := Cell{R: r, FG: t.p.fg, BG: t.p.bg, A: t.p.a}
 	if w == 2 {
 		c.Wide = 1
 		if t.x+2 < t.cols && row[t.x+1].Wide == 1 {
 			row[t.x+2] = Cell{R: ' ', BG: row[t.x+2].BG}
+			x1 = max(x1, t.x+3)
 		}
 		row[t.x] = c
 		row[t.x+1] = Cell{FG: t.p.fg, BG: t.p.bg, A: t.p.a, Wide: 2}
 	} else {
 		row[t.x] = c
 	}
-	t.dirty[t.y] = true
+	t.mark(t.y, x0, x1)
 	t.work++
 	t.x += w
 	if t.x >= t.cols {

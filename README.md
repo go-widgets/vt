@@ -26,8 +26,20 @@ go get github.com/go-widgets/vt
   counts the cells a stream made it touch, so a caller can refuse one that does
   far more than it was given bytes.
 - **Wide characters:** `Width` counts columns; CJK and emoji take two cells.
-  Combining marks are dropped (a cell holds one code point).
-- **Cheap to draw:** `TakeDirty` lists the rows changed since the last call, and
+  Combining marks are dropped (a cell holds one code point). A wide character
+  is never left in half: printing over, erasing, inserting or deleting through
+  one half, or narrowing the screen through it, blanks both.
+- **Cheap to draw:** the screen reports its own damage, in the three states of
+  Ghostty's render state, and finer:
+  - `Damage` is `DamageNone`, `DamagePartial` or `DamageFull` (a scroll of the
+    whole screen, resize, reset, alternate screen; a scroll inside margins
+    marks only the region's rows);
+  - `DirtyRows` lists the changed rows, and `DirtySpan` the columns changed in
+    each, so a host may redraw part of a row;
+  - `ClearDamage` forgets it once the host has drawn. The cycle allocates
+    nothing; `TakeDirty` lists the rows and clears in one call.
+  - The cursor is not damage: a host draws it from `Cursor`.
+
   `Runs` turns a row into runs of equal style.
 
 ```go
@@ -76,6 +88,15 @@ tracked in go-widgets/toolkit.
 - `FuzzWrite` fuzzes the parser for 45 s on every change; the corpus is
   committed in `testdata/fuzz/FuzzWrite`. It asserts the cursor stays on the
   screen and every run is valid UTF-8.
+- `FuzzDamage` asserts every cell a stream changes lies inside its row's
+  `DirtySpan`, that `DirtyRows` lists exactly the rows with a span, and that
+  `Damage` is Partial only with a dirty row and None only with none, and that
+  every wide head has its tail beside it and every tail its head; its corpus
+  is committed in `testdata/fuzz/FuzzDamage`. `TestWideModel` checks the
+  cells themselves: random prints (insert mode or not), ICH, DCH, ECH and EL on
+  rows of 1 to 9 columns must match a naive model cell for cell, a wrong cell
+  inside the span included. `TestDamageAllocs` asserts the
+  damage cycle allocates nothing.
 - `TestBombStaysBounded` asserts a scroll bomb is refused within its bounds.
 - CI runs on Linux (amd64 and arm64), macOS, Windows, 32-bit Linux and
   `GOOS=js GOARCH=wasm`, cross-vets the six 64-bit Linux architectures, and

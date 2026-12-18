@@ -48,14 +48,15 @@ jobs:
 
   # The byte stream a program writes to a terminal is untrusted input: the
   # parser is fuzzed on every change, over the committed corpus in
-  # testdata/fuzz/FuzzWrite.
+  # testdata/fuzz/FuzzWrite. FuzzDamage checks every changed cell lies in the
+  # damage the screen reports.
   fuzz:
     name: fuzz smoke ${{ matrix.target }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        target: [FuzzWrite]
+        target: [FuzzWrite, FuzzDamage]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
