@@ -86,7 +86,7 @@ func TestTextHistoryAndLive(t *testing.T) {
 	if tm.ScrollbackLen() != 4 || tm.Lines() != 7 {
 		t.Fatalf("history %d lines %d", tm.ScrollbackLen(), tm.Lines())
 	}
-	if got := tm.Text(Pos{0, 0}, Pos{6, 7}); got != "a\nb\nc\nd\ne\nf\n" {
+	if got := tm.Text(Pos{0, 0}, Pos{6, 7}); got != "a\nb\nc\nd\ne\nf" {
 		t.Fatalf("got %q", got)
 	}
 	if got := tm.Text(Pos{3, 0}, Pos{4, 0}); got != "d\ne" {
@@ -111,7 +111,7 @@ func TestTextAltScreen(t *testing.T) {
 	if tm.Lines() != 3 {
 		t.Fatalf("alt Lines %d, want the 3 rows", tm.Lines())
 	}
-	if got := tm.Text(Pos{0, 0}, Pos{99, 99}); got != "alt\nrow2\n" {
+	if got := tm.Text(Pos{0, 0}, Pos{99, 99}); got != "alt\nrow2" {
 		t.Fatalf("alt text %q", got)
 	}
 	// wrap flags of the alternate screen
@@ -132,23 +132,23 @@ func TestTextAltScreen(t *testing.T) {
 }
 
 func TestTextCap(t *testing.T) {
-	old := MaxTextBytes
-	defer func() { MaxTextBytes = old }()
-	MaxTextBytes = 10
+	old := maxTextBytes
+	defer func() { maxTextBytes = old }()
+	maxTextBytes = 10
 	tm := New(20, 5)
 	tm.WriteString("0123456789abcdef\r\nsecond line")
 	if got := tm.Text(Pos{0, 0}, Pos{4, 19}); got != "0123456789" {
 		t.Fatalf("capped: %q", got)
 	}
 	// the cap falls inside a character: cut before it
-	MaxTextBytes = 4
+	maxTextBytes = 4
 	tm = New(20, 5)
 	tm.WriteString("日本")
 	if got := tm.Text(Pos{0, 0}, Pos{0, 19}); got != "日" {
 		t.Fatalf("cut at a boundary: %q", got)
 	}
 	// at the cap exactly, and one byte over
-	MaxTextBytes = 4
+	maxTextBytes = 4
 	tm = New(20, 5)
 	tm.WriteString("abcd\r\nabcde")
 	if got := tm.Text(Pos{0, 0}, Pos{0, 19}); got != "abcd" {
@@ -158,7 +158,7 @@ func TestTextCap(t *testing.T) {
 		t.Fatalf("over the cap: %q", got)
 	}
 	// many lines: the walk stops at the cap instead of building the whole text
-	MaxTextBytes = 64
+	maxTextBytes = 64
 	tm = New(10, 3)
 	tm.SetScrollbackLimit(MaxScrollback)
 	tm.WriteString(strings.Repeat("0123456789\r\n", 5000))
@@ -262,7 +262,7 @@ func TestNewlineMode(t *testing.T) {
 func checkText(t *testing.T, tm *Term, a, b Pos) {
 	t.Helper()
 	s := tm.Text(a, b)
-	if len(s) > MaxTextBytes || !utf8.ValidString(s) {
+	if len(s) > maxTextBytes || !utf8.ValidString(s) {
 		t.Fatalf("Text(%v, %v): %d bytes, valid %v", a, b, len(s), utf8.ValidString(s))
 	}
 	if r := tm.Text(b, a); r != s {
@@ -285,9 +285,9 @@ func FuzzText(f *testing.F) {
 		checkText(t, tm, Pos{int(l0), int(c0)}, Pos{int(l1), int(c1)})
 		tm.Resize(int(rows)%30+1, int(cols)%30+1)
 		checkText(t, tm, Pos{int(l0), int(c0)}, Pos{int(l1), int(c1)})
-		old := MaxTextBytes
-		MaxTextBytes = int(c0)&63 + 1
+		old := maxTextBytes
+		maxTextBytes = int(c0)&63 + 1
 		checkText(t, tm, Pos{0, 0}, Pos{tm.Lines(), tm.Cols()})
-		MaxTextBytes = old
+		maxTextBytes = old
 	})
 }

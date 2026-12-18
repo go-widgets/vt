@@ -30,7 +30,10 @@
 // that a frame can be skipped; and SetNewlineMode, LF returning the carriage.
 package vt
 
-import "unicode/utf8"
+import (
+	"unicode"
+	"unicode/utf8"
+)
 
 // Attr is a set of text attributes.
 type Attr uint8
@@ -1353,6 +1356,10 @@ func Width(r rune) int {
 	switch {
 	case r < 0x20 || r == 0x7f:
 		return 0
+	case r < 0xad:
+		return 1
+	case unicode.Is(unicode.Cf, r):
+		return 0 // a format character shows nothing (bidi marks, joiners, tags, ...)
 	case r < 0x300:
 		return 1
 	case r >= 0x300 && r <= 0x36f, r >= 0x200b && r <= 0x200f, r >= 0x20d0 && r <= 0x20ff,

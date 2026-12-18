@@ -5,17 +5,40 @@ import "unicode/utf8"
 // Selection text and the model's version: what a widget needs to copy a
 // selection and to skip a frame when nothing changed.
 
-// MaxTextBytes is the most bytes Text returns: 16 MiB. A selection over the
+// maxTextBytes is the most bytes Text returns: 16 MiB. A selection over the
 // whole of a full history (MaxScrollback lines, at most scrollbackCells cells
 // stored) would otherwise build a string of a few hundred MiB; the text is
 // cut at this size, at a character boundary. A variable so that a test can
 // lower it.
-var MaxTextBytes = 16 << 20
+var maxTextBytes = 16 << 20
 
 // Pos addresses a cell of the whole history: Line 0 is the oldest scrollback
 // line, then come the rows of the live screen; Col is the column. On the
 // alternate screen, which keeps no scrollback, Line 0 is the top row.
+//
+// A Pos is valid until the lines move: when the history evicts its oldest line
+// (see Evicted) every Line shifts down by one, and Resize reflows the lines and
+// renumbers them, so a host drops its selection on Resize.
 type Pos struct{ Line, Col int }
+
+// ViewPos is the Pos of the cell at row, col of the view (what ViewCell shows):
+// it honours ViewOffset, so a view scrolled into history maps to history lines,
+// and the alternate screen, which has no history, maps row to Line directly. A
+// host must use it rather than add ScrollbackLen itself, which is wrong on the
+// alternate screen. A row or col outside the view is clamped by Text.
+func (t *Term) ViewPos(row, col int) Pos {
+	if t.useAlt {
+		return Pos{row, col}
+	}
+	return Pos{t.sb.n - t.viewOff + row, col}
+}
+
+// Evicted counts, since the start, the lines dropped from the top of the
+// history: by the scrollback limit, by the cell budget, by ClearScrollback (or
+// ED 3, or a full reset) and by SetScrollbackLimit. It only grows. A host that
+// keeps a selection subtracts the growth of Evicted from each Pos.Line to keep
+// it on the same text (a line that falls below 0 is gone).
+func (t *Term) Evicted() uint64 { return t.sb.evicted }
 
 // Before reports whether p comes before q in reading order.
 func (p Pos) Before(q Pos) bool {
@@ -54,13 +77,20 @@ func (t *Term) lineAt(i int) ([]Cell, bool) {
 //     reflow keeps) is joined to it with nothing between; any other line end is
 //     "\n", with none after the last line;
 //   - blank cells become spaces, but the trailing blanks of a line that does not
-//     wrap are dropped (those of a wrapped line stay when text follows them);
+//     wrap are dropped (those of a wrapped line stay when text follows them),
+//     and so are blank lines at the end of the selection: both are held back and
+//     written only when text follows (formatter.zig:1300-1368). A cell is blank by
+//     its content alone (a space or empty), whatever its background or
+//     attributes, as in Ghostty's plain formatter (formatter.zig:1449-1465);
+//   - concealed text (SGR 8, Hidden) is copied as blanks, so that a selection
+//     never carries what the screen does not show;
 //   - a wide character is written once: a selection that starts on its second
 //     cell takes it whole, a spacer head (the gap a wide character left at the
 //     end of a wrapped row) writes nothing.
 //
 // The cost is that of the cells selected plus one step per line, and the
-// result is cut at MaxTextBytes. An empty history position yields "".
+// result is cut at 16 MiB (a character boundary), the walk stopping there. An
+// empty history position yields "".
 func (t *Term) Text(from, to Pos) string {
 	if to.Before(from) {
 		from, to = to, from
@@ -69,7 +99,9 @@ func (t *Term) Text(from, to Pos) string {
 	from.Line, to.Line = max(0, min(from.Line, n-1)), max(0, min(to.Line, n-1))
 	from.Col, to.Col = max(0, min(from.Col, t.cols-1)), max(0, min(to.Col, t.cols-1))
 	var out []byte
-	pend := 0 // blanks seen since the last character, kept only if more text follows
+	// Blanks and line ends seen since the last character, written only if
+	// more text follows.
+	pend, pendNL := 0, 0
 	for i := from.Line; i <= to.Line; i++ {
 		cells, wrapped := t.lineAt(i)
 		lo, hi := 0, len(cells)-1
@@ -87,33 +119,36 @@ func (t *Term) Text(from, to Pos) string {
 			if c.Wide == 2 || c.Wide == spacerHead {
 				continue
 			}
-			if blankCell(c) || c.R == 0 {
+			if c.R == ' ' || c.R == 0 || c.A&Hidden != 0 {
 				pend++
 				continue
 			}
-			for ; pend > 0; pend-- {
+			for ; pendNL > 0 && len(out) < maxTextBytes; pendNL-- {
+				out = append(out, '\n')
+			}
+			for ; pend > 0 && len(out) < maxTextBytes; pend-- {
 				out = append(out, ' ')
+			}
+			if len(out) >= maxTextBytes {
+				return cut(out) // the flush filled it: the rest is not read
 			}
 			out = utf8.AppendRune(out, c.R)
 		}
-		if len(out) >= MaxTextBytes {
-			return cut(out)
-		}
 		if !wrapped && i < to.Line {
 			pend = 0
-			out = append(out, '\n')
+			pendNL++
 		}
 	}
 	return cut(out)
 }
 
-// cut is b as a string of at most MaxTextBytes bytes, ending on a character
+// cut is b as a string of at most maxTextBytes bytes, ending on a character
 // boundary.
 func cut(b []byte) string {
-	if len(b) <= MaxTextBytes {
+	if len(b) <= maxTextBytes {
 		return string(b)
 	}
-	b = b[:MaxTextBytes]
+	b = b[:maxTextBytes]
 	for len(b) > 0 && !utf8.Valid(b) {
 		b = b[:len(b)-1]
 	}

@@ -80,9 +80,15 @@ for y := 0; y < t.Rows(); y++ {
   them; on the alternate screen, which has no history, line 0 is the top row).
   As in Ghostty's `selectionString` (unwrap and trim on), lines that autowrap
   joined are joined with nothing between, other line ends are `"\n"`, trailing
-  blanks of a line are dropped, and a wide character is written once. The cost is
-  the cells selected plus one step per line; the result is cut at
-  `MaxTextBytes` (16 MiB), on a character boundary.
+  blanks of a line and blank lines at the end are dropped (a cell is blank by
+  its content, not its background), concealed (SGR 8) text is copied as blanks,
+  and a wide character is written once. The cost is the cells selected plus one
+  step per line; the result is cut at 16 MiB, on a character boundary.
+  `ViewPos(row, col)` maps a cell of the view to its `Pos` (scrolled history or
+  the alternate screen). `Evicted` counts the lines dropped from the top of the
+  history: a host subtracts its growth from `Pos.Line` to keep a selection in
+  place, and drops the selection on `Resize`, which renumbers the lines.
+  Format characters (Unicode Cf) have width 0 and are not stored.
 - **Version:** `Version` changes whenever a write, resize, view scroll or
   history change alters what the screen shows (a cell, the cursor, its
   visibility, a recorded mode), so a view skips a frame when it is unchanged.
