@@ -40,6 +40,17 @@ for y := 0; y < t.Rows(); y++ {
 }
 ```
 
+- **Modes and replies:** `Modes`/`Has` record DECCKM (1), keypad (66, `ESC =`/`ESC >`),
+  mouse 1000/1002/1003 (mutually exclusive) and 1006, focus 1004, bracketed
+  paste 2004 and synchronized output 2026; the host acts on them. `SetReply`
+  receives the answers to DA1, DSR 5n/6n, DECRQM (`CSI [?] Ps $ p`) and the kitty
+  flags query (`CSI ? u`, answered `0`), to be written back to the pty.
+- **Keys and paste:** `Term.EncodeKey` and `EncodeText` give the xterm bytes for a
+  key (SS3 under DECCKM, `CSI 1;mod X`, tilde keys, F1-F12, Alt as ESC prefix);
+  `Term.EncodePaste` replaces the bytes xterm and ghostty refuse (NUL, BS, ENQ,
+  EOT, ESC, DEL, ^C ^U ^Z...) by a space, then wraps bracketed paste or maps LF
+  to CR. Keypad-key and mouse-event encoders are not there yet.
+
 ## Origin
 
 It moved here from `internal/vt` of `github.com/go-slides/slides`, with its

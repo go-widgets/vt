@@ -192,6 +192,7 @@ func FuzzWrite(f *testing.F) {
 		"\x1b[?1049h\x1b[10@\x1b[10P\x1b[10L\x1b[10M\x1b[?1049l", "\x1b(0qqq\x0e\x0f\x1b#8\x1bc", "日本語\x1b[3b", "\x1b[999999999999;9999999999H",
 	} {
 		f.Add([]byte(s), uint8(10), uint8(5))
+		f.Add([]byte("\x1b[?1h\x1b=\x1b[?1000h\x1b[?1003h\x1b[?2004h\x1b[?2026h\x1b[?1004h\x1b[?1006l\x1b[c\x1b[5n\x1b[6n\x1b[?u\x1b[?6$p\x1b[4$p\x1b[?99999999999$p"+s), uint8(10), uint8(5))
 	}
 	f.Fuzz(func(t *testing.T, data []byte, cols, rows uint8) {
 		tm := New(int(cols)%40+1, int(rows)%20+1)

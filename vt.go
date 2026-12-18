@@ -1,8 +1,12 @@
 // Package vt is a small terminal emulator: it takes the bytes a program wrote
 // to a terminal and keeps the screen they leave, as cells with a character, a
-// colour and attributes. It reads no input and writes nothing back (no
-// answerbacks, no title, no clipboard), so a hostile stream can change the
-// screen and nothing else.
+// colour and attributes. It reads no input and, unless SetReply is called,
+// writes nothing back. With a reply function it answers only the fixed queries
+// DA1, DSR 5n and 6n, DECRQM and the kitty keyboard flags query (modes.go);
+// there is no answerback text, title or clipboard, so a hostile stream can
+// change the screen and provoke those fixed answers, nothing else. The private
+// modes 1 66 1000 1002 1003 1004 1006 2004 and 2026 are recorded for the
+// caller (Modes), not acted on.
 //
 // The parser is the state machine of ECMA-48 clause 5.4 (CSI P..P I..I F:
 // parameter bytes 03/00-03/15, intermediate bytes 02/00-02/15, a final byte
@@ -151,6 +155,9 @@ type Term struct {
 
 	dirty []bool
 	work  uint64
+
+	modes Mode
+	reply func([]byte)
 }
 
 // New is a blank screen of cols by rows, or nil when either is outside
@@ -206,6 +213,7 @@ func (t *Term) reset() {
 		t.tabs[i] = i%8 == 0
 	}
 	t.st, t.utfNeed = stGround, 0
+	t.modes = 0
 	t.markAll()
 }
 
@@ -479,6 +487,10 @@ func (t *Term) escape(b byte) {
 		t.restoreCursor()
 	case 'c':
 		t.reset()
+	case '=':
+		t.modes |= ModeKeypad
+	case '>':
+		t.modes &^= ModeKeypad
 	case 'D':
 		t.index()
 	case 'E':
@@ -562,6 +574,9 @@ func (t *Term) raw(i int) int {
 }
 
 func (t *Term) csi(final byte) {
+	if t.query(final) {
+		return
+	}
 	if t.inter != 0 {
 		return
 	}
@@ -574,6 +589,21 @@ func (t *Term) csi(final byte) {
 		return
 	}
 	switch final {
+	case 'c':
+		if t.raw(0) == 0 {
+			t.answer("\x1b[?62;22c")
+		}
+	case 'n':
+		switch t.raw(0) {
+		case 5:
+			t.answer("\x1b[0n")
+		case 6:
+			row := t.y
+			if t.origin {
+				row -= t.top
+			}
+			t.answer("\x1b[" + itoa(row+1) + ";" + itoa(t.x+1) + "R")
+		}
 	case '@':
 		t.insertChars(t.p1(0, 1))
 	case 'A':
@@ -667,6 +697,16 @@ func (t *Term) setMode(n int, on bool) {
 		t.autowrap = on
 	case 25:
 		t.cursorOn = on
+	case 1, 66, 1000, 1002, 1003, 1004, 1006, 2004, 2026:
+		bit := modeBit(n)
+		if n == 1000 || n == 1002 || n == 1003 {
+			t.modes &^= ModeMouseX10 | ModeMouseDrag | ModeMouseAny
+		}
+		if on {
+			t.modes |= bit
+		} else {
+			t.modes &^= bit
+		}
 	case 47, 1047, 1049:
 		if on == t.useAlt {
 			return
