@@ -85,17 +85,20 @@ for y := 0; y < t.Rows(); y++ {
   and a wide character is written once. The cost is the cells selected plus one
   step per line; the result is cut at 16 MiB, on a character boundary.
   `ViewPos(row, col)` maps a cell of the view to its `Pos` (scrolled history or
-  the alternate screen; row and col are clamped to the view). `Evicted` counts
-  the lines that left the top of the numbering (history limit, cell budget,
-  clears, and lines scrolled off the main screen when the limit is 0): a host
-  subtracts its growth from `Pos.Line` to keep a selection in place, and drops
-  the selection on `Resize`, which renumbers the lines. Scrolling in a partial
-  DECSTBM region or on the alternate screen changes the text at a `Pos`
-  without moving `Evicted`: a host also watches `Version`.
+  the alternate screen; row and col are clamped to the view).
+- **Owned selection:** as in Ghostty (`Screen.zig:3024-3077`, `Terminal.zig:5817`),
+  the terminal holds the selection: `SetSelection(from, to)`, `ClearSelection`,
+  `Selection() (from, to, ok)` and `SelectionText`. It follows the text while
+  the screen scrolls into history, and is cleared when its start leaves the
+  history (Ghostty clamps instead), when a cell inside it changes, on a screen
+  switch, `Resize` and a reset; every change bumps `Version`. A host must use
+  it and NOT `Evicted`, a history-only counter that cannot anchor a selection
+  (it grows on the alternate screen on ED 3, and does not see a top-anchored
+  partial DECSTBM region move the rows below it).
   Format characters (Unicode Cf) that Ghostty ignores have width 0 and are not
-  stored; the soft hyphen and the prepended concatenation marks (U+0600-0605,
-  U+06DD, U+070F, U+0890-0891, U+08E2, U+110BD, U+110CD) have width 1, as in
-  Ghostty.
+  stored; the soft hyphen (Default_Ignorable, but a uucode wcwidth exception of
+  width 1) and the prepended concatenation marks (U+0600-0605, U+06DD, U+070F,
+  U+0890-0891, U+08E2, U+110BD, U+110CD) have width 1, as in Ghostty.
 - **Version:** `Version` changes whenever a write, resize, view scroll or
   history change alters what the screen shows (a cell, the cursor, its
   visibility, a recorded mode), so a view skips a frame when it is unchanged.

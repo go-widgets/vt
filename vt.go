@@ -174,6 +174,9 @@ type Term struct {
 	modes Mode
 	reply func([]byte)
 
+	sel     selState
+	selKeep bool // a scroll that keeps every line: its row copies change no text
+
 	ver uint64 // Version
 	lnm bool   // new line mode: LF also returns the carriage
 }
@@ -242,6 +245,7 @@ func (t *Term) reset() {
 	}
 	clear(t.wrapMain)
 	clear(t.wrapAlt)
+	t.ClearSelection()
 	t.sb.clear()
 	t.viewOff = 0
 	t.g, t.useAlt = t.main, false
@@ -339,6 +343,7 @@ func (t *Term) TakeDirty() []int {
 // not at all, so any change is Full damage (vt#8 did the same in TakeDirty).
 // Under Full every span already covers its whole row: nothing to record.
 func (t *Term) mark(y, x0, x1 int) {
+	t.selTouch(y, x0, x1)
 	t.ver++
 	if t.full {
 		return
@@ -395,6 +400,7 @@ func (t *Term) Resize(cols, rows int) bool {
 		return g
 	}
 	// the main screen and its history are reflowed, the alternate screen cropped
+	t.ClearSelection() // its lines are renumbered
 	t.reflowMain(cols, rows)
 	t.alt, t.wrapAlt = move(t.alt), make([]bool, rows)
 	if t.useAlt {
@@ -427,6 +433,7 @@ func (t *Term) Resize(cols, rows int) bool {
 func (t *Term) Write(p []byte) {
 	before := t.look()
 	t.feedAll(p)
+	t.selCheck()
 	if t.look() != before {
 		t.ver++
 	}
@@ -446,6 +453,7 @@ func (t *Term) feedAll(p []byte) {
 func (t *Term) WriteString(s string) {
 	before := t.look()
 	t.feedString(s)
+	t.selCheck()
 	if t.look() != before {
 		t.ver++
 	}
@@ -868,6 +876,7 @@ func (t *Term) setMode(n int, on bool) {
 		if on == t.useAlt {
 			return
 		}
+		t.ClearSelection() // it belongs to the screen it was made on
 		if on {
 			if n == 1049 {
 				t.saveCursor()
@@ -1020,6 +1029,13 @@ func (t *Term) eraseLine(mode int) {
 // produces history (ghostty, Terminal.index).
 func (t *Term) scrollOut(n int) {
 	if t.top == 0 && !t.useAlt {
+		if t.bot < t.rows-1 {
+			// the rows below the region keep their place on the screen but not
+			// their line number: the selection cannot follow them
+			t.ClearSelection()
+		} else {
+			t.selKeep = true // scrollUp moves every line without changing it
+		}
 		t.pushScrollback(min(n, t.bot+1))
 	}
 }
@@ -1054,6 +1070,7 @@ func (t *Term) scrollUp(top, bot, n int) {
 	for y := bot - n + 1; y <= bot; y++ {
 		t.fill(y, 0, t.cols)
 	}
+	t.selKeep = false
 	t.work += uint64((bot - top + 1) * t.cols)
 }
 
@@ -1360,12 +1377,14 @@ func Width(r rune) int {
 		return 1
 	case unicode.Is(unicode.Cf, r):
 		// A format character shows nothing (bidi marks, joiners, tags, ...),
-		// except the few that are not Default_Ignorable_Code_Point: Ghostty
+		// except the few that Ghostty gives width 1
 		// (src/build/uucode_config.zig:119-122, via uucode's wcwidth_standalone
-		// in components.zig) gives the soft hyphen width 1 and keeps the
-		// Prepend code points (the prepended concatenation marks) at their
-		// standalone width, 1; the interlinear annotation marks and the Egyptian
-		// format controls are not ignorable either.
+		// in components.zig): U+00AD, the soft hyphen, which IS
+		// Default_Ignorable_Code_Point but is a uucode wcwidth exception (width
+		// 1, as terminals draw it); the Prepend code points (the prepended
+		// concatenation marks), kept at their standalone width 1; and the
+		// interlinear annotation marks and the Egyptian format controls, which
+		// are not ignorable.
 		if r == 0xad || r >= 0x600 && r <= 0x605 || r == 0x6dd || r == 0x70f ||
 			r == 0x890 || r == 0x891 || r == 0x8e2 || r == 0x110bd || r == 0x110cd ||
 			r >= 0xfff9 && r <= 0xfffb || r >= 0x13430 && r <= 0x1343f {

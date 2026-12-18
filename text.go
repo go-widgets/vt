@@ -16,9 +16,11 @@ var maxTextBytes = 16 << 20
 // line, then come the rows of the live screen; Col is the column. On the
 // alternate screen, which keeps no scrollback, Line 0 is the top row.
 //
-// A Pos is valid until the lines move: when a line leaves the numbering from
-// the top (see Evicted) every Line shifts down by one, and Resize reflows the
-// lines and renumbers them, so a host drops its selection on Resize.
+// A Pos is only valid while the lines stay where they are: a line leaving the
+// numbering from the top shifts every Line, a scroll inside a partial region
+// moves rows without any shift, and Resize reflows and renumbers. A host keeps
+// its selection with SetSelection, which the terminal keeps right, and not
+// with Pos values of its own.
 type Pos struct{ Line, Col int }
 
 // ViewPos is the Pos of the cell at row, col of the view (what ViewCell shows):
@@ -40,16 +42,16 @@ func (t *Term) ViewPos(row, col int) Pos {
 // lines dropped by the scrollback limit, by the cell budget, by ClearScrollback
 // (or ED 3, or a full reset) and by SetScrollbackLimit, and lines that scroll
 // off the top of the main screen when the limit is 0 (there is no history to
-// receive them). It only grows. A host that keeps a selection subtracts the
-// growth of Evicted from each Pos.Line to keep it on the same text (a line that
-// falls below 0 is gone).
+// receive them). It only grows.
 //
-// Evicted does NOT move when the text at a Pos changes without any Line
-// numbering shift: scrolling inside a partial scroll region (DECSTBM that does
-// not span the whole screen), anything on the alternate screen (it keeps no
-// history, a scroll there rewrites rows in place), and ordinary writes. For
-// those the content at a Pos changes under the host, so a host that must not
-// copy stale text also compares Version before and after.
+// It is a history-only counter and NOT a way to anchor a selection: it also
+// grows on the alternate screen (ED 3) while the rows there stay put, it does
+// not grow when a top-anchored partial region pushes a line and moves the rows
+// below it (limit above 0), it does when the same region pushes at limit 0
+// though those rows did not move, and it ignores writes and scrolls that
+// rewrite a Pos in place. A host selects with SetSelection and reads
+// Selection and SelectionText: the terminal keeps that selection on the same
+// text or clears it.
 func (t *Term) Evicted() uint64 { return t.sb.evicted }
 
 // Before reports whether p comes before q in reading order.
