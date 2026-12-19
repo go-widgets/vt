@@ -184,6 +184,16 @@ func cut(b []byte) string {
 // differs.
 func (t *Term) Version() uint64 { return t.ver }
 
+// Epoch counts the times the screen in use was switched (DECSET or DECRST 47,
+// 1047 or 1049) and the times the terminal was reset (RIS), since New. A host
+// that keeps a position of its own (a selection, a scroll anchor) compares the
+// Epoch it saw before a Write with the one after: it differs when the Write
+// switched or reset the screen, even if it switched back or reset into the
+// same state, which no cursor, mode or Evicted comparison can see. Only
+// differences mean anything: the value New leaves is not specified, and it only
+// grows.
+func (t *Term) Epoch() uint64 { return t.epoch }
+
 // look is what a Write can change without damaging a cell: the cursor and the
 // recorded modes (a cell, the screen in use and the history all go through
 // mark or markAll, which bump the version themselves).

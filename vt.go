@@ -177,8 +177,9 @@ type Term struct {
 	sel     selState
 	selKeep bool // a scroll that keeps every line: its row copies change no text
 
-	ver uint64 // Version
-	lnm bool   // new line mode: LF also returns the carriage
+	ver   uint64 // Version
+	epoch uint64 // Epoch
+	lnm   bool   // new line mode: LF also returns the carriage
 }
 
 // span is the columns [lo, hi) of a row that changed; lo == hi is a clean row.
@@ -236,6 +237,7 @@ func (t *Term) grid(cols, rows int) [][]Cell {
 }
 
 func (t *Term) reset() {
+	t.epoch++
 	for _, g := range [][][]Cell{t.main, t.alt} {
 		for _, row := range g {
 			for i := range row {
@@ -358,6 +360,14 @@ func (t *Term) mark(y, x0, x1 int) {
 		return
 	}
 	s.lo, s.hi = min(s.lo, uint16(x0)), max(s.hi, uint16(x1))
+}
+
+// rewrote records that columns [x0, x1) of row y were written with the value
+// they held: nothing is damaged, but it is still a write to the selection
+// (which a cell written inside it clears, changed or not) and to Version.
+func (t *Term) rewrote(y, x0, x1 int) {
+	t.selTouch(y, x0, x1)
+	t.ver++
 }
 
 // markAll damages the whole screen. It touches a span per row, which Work counts.
@@ -875,6 +885,7 @@ func (t *Term) setMode(n int, on bool) {
 			return
 		}
 		t.ClearSelection() // it belongs to the screen it was made on
+		t.epoch++
 		if on {
 			if n == 1049 {
 				t.saveCursor()
@@ -980,13 +991,19 @@ func (t *Term) fill(y, x0, x1 int) {
 		x1++
 	}
 	b := t.blank()
+	same := true
 	for x := x0; x < x1; x++ {
+		same = same && row[x] == b
 		row[x] = b
 	}
 	if x1 == t.cols {
 		t.wraps()[y] = false // what the row continued into is gone
 	}
-	t.mark(y, x0, x1)
+	if same {
+		t.rewrote(y, x0, x1) // blanks over blanks: no damage
+	} else {
+		t.mark(y, x0, x1)
+	}
 	t.work += uint64(x1 - x0)
 }
 
@@ -1208,6 +1225,7 @@ func (t *Term) printUnicode(r rune) {
 			// a wide character that does not fit goes to the next line
 			t.fill(t.y, t.x, t.cols)
 			t.g[t.y][t.cols-1].Wide = spacerHead
+			t.mark(t.y, t.cols-1, t.cols) // fill leaves the span of a blank row clean
 			t.wraps()[t.y] = true
 			t.x = 0
 			t.index()
@@ -1218,6 +1236,18 @@ func (t *Term) printUnicode(r rune) {
 	}
 	row := t.g[t.y]
 	x0, x1 := t.x, t.x+w // the columns this character changes
+	c := Cell{R: r, FG: t.p.fg, BG: t.p.bg, A: t.p.a}
+	tail := Cell{FG: t.p.fg, BG: t.p.bg, A: t.p.a, Wide: 2}
+	if w == 2 {
+		c.Wide = 1
+	}
+	if !t.insert && row[t.x] == c && (w == 1 || row[t.x+1] == tail) {
+		// the cells already hold this character: nothing changes, so no damage
+		// (the selection and the version still see a write, as before)
+		t.rewrote(t.y, x0, x1)
+		t.advance(w)
+		return
+	}
 	if t.insert {
 		x0, x1 = t.shiftRight(t.y, t.x, w), t.cols
 	}
@@ -1230,19 +1260,23 @@ func (t *Term) printUnicode(r rune) {
 		row[t.x+1] = Cell{R: ' ', BG: row[t.x+1].BG}
 		x1 = max(x1, t.x+2)
 	}
-	c := Cell{R: r, FG: t.p.fg, BG: t.p.bg, A: t.p.a}
 	if w == 2 {
-		c.Wide = 1
 		if t.x+2 < t.cols && row[t.x+1].Wide == 1 {
 			row[t.x+2] = Cell{R: ' ', BG: row[t.x+2].BG}
 			x1 = max(x1, t.x+3)
 		}
 		row[t.x] = c
-		row[t.x+1] = Cell{FG: t.p.fg, BG: t.p.bg, A: t.p.a, Wide: 2}
+		row[t.x+1] = tail
 	} else {
 		row[t.x] = c
 	}
 	t.mark(t.y, x0, x1)
+	t.advance(w)
+}
+
+// advance moves the cursor past a character w columns wide it has printed, and
+// arms the wrap when that was the last column.
+func (t *Term) advance(w int) {
 	t.work++
 	t.x += w
 	if t.x >= t.cols {

@@ -37,12 +37,14 @@ func (t *Term) selBase() uint64 {
 // screen scrolls into history, and clears it when its start leaves the history,
 // when a cell inside it changes, on a screen switch, on Resize and on a reset.
 func (t *Term) SetSelection(from, to Pos) {
-	if to.Before(from) {
-		from, to = to, from
-	}
 	n := t.Lines()
 	from.Line, to.Line = max(0, min(from.Line, n-1)), max(0, min(to.Line, n-1))
 	from.Col, to.Col = max(0, min(from.Col, t.cols-1)), max(0, min(to.Col, t.cols-1))
+	// ordered after the clamp: two Pos past the end are one Pos, and clamping a
+	// pair that was ordered against the unclamped values can turn it around
+	if to.Before(from) {
+		from, to = to, from
+	}
 	b := t.selBase()
 	t.sel = selState{true, uint64(from.Line) + b, uint64(to.Line) + b, from.Col, to.Col}
 	t.ver++
