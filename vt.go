@@ -476,14 +476,72 @@ func (t *Term) Write(p []byte) {
 }
 
 func (t *Term) feedAll(p []byte) {
-	for _, b := range p {
+	for i := 0; i < len(p); {
+		b := p[i]
+		i++
 		if t.st == stGround && t.utfNeed == 0 && b >= 0x20 && b < 0x7f {
+			if n := t.asciiRun(p[i-1:]); n > 0 {
+				i += n - 1
+				continue
+			}
 			t.print(rune(b))
 			continue
 		}
 		t.feed(b)
 	}
 	t.flushRun()
+}
+
+// asciiRun prints the leading printable ASCII bytes of p that fit on the
+// current row, straight into the pending run, and returns how many it took
+// (0: the caller prints p[0] the long way). It stops before a cell that holds
+// half of a wide character, a pending wrap, insert mode or the DEC graphics
+// set, which print handles. What it settles is what printRun settles, per
+// character, for the same cells.
+func (t *Term) asciiRun(p []byte) int {
+	if t.perCell || t.wrap || t.insert || t.charsets[t.gl] == '0' {
+		return 0
+	}
+	row, x := t.g[t.y], t.x
+	n := min(len(p), t.cols-x)
+	fg, bg, a := t.p.fg, t.p.bg, t.p.a
+	i, lo, hi := 0, 0, 0
+	for ; i < n; i++ {
+		b := p[i]
+		c := &row[x+i]
+		if b < 0x20 || b >= 0x7f || c.Wide != 0 {
+			break
+		}
+		if nc := (Cell{R: rune(b), FG: fg, BG: bg, A: a}); *c != nc {
+			if hi == 0 {
+				lo = x + i
+			}
+			hi = x + i + 1
+			*c = nc
+		}
+	}
+	if i == 0 {
+		return 0
+	}
+	if t.runN == 0 {
+		t.runY, t.runLo, t.runDlo, t.runDhi = t.y, x, 0, 0
+	}
+	t.runHi = x + i
+	t.runN += i
+	if hi > 0 {
+		if t.runDhi == t.runDlo {
+			t.runDlo = lo
+		}
+		t.runDhi = hi
+	}
+	t.last = rune(p[i-1])
+	t.work += uint64(i)
+	t.x += i
+	if t.x >= t.cols {
+		t.x = t.cols - 1
+		t.wrap = true
+	}
+	return i
 }
 
 // WriteString is Write for a string.
