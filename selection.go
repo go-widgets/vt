@@ -59,10 +59,14 @@ func (t *Term) ClearSelection() {
 // Selection is the selected range, first to last, both included, with the
 // Lines of now; ok is false when nothing is selected.
 func (t *Term) Selection() (from, to Pos, ok bool) {
-	if !t.sel.on {
+	b := t.selBase()
+	// One home for "its start has left the numbering": checked here, on every
+	// read, so that no caller (a reply callback in the middle of a Write, say)
+	// can see a Line that wrapped. The dead selection stays stored until the
+	// next SetSelection or clear; Evicted only grows, so it never revives.
+	if !t.sel.on || t.sel.fl < b {
 		return Pos{}, Pos{}, false
 	}
-	b := t.selBase()
 	return Pos{int(t.sel.fl - b), t.sel.fc}, Pos{int(t.sel.tl - b), t.sel.tc}, true
 }
 
@@ -75,16 +79,11 @@ func (t *Term) SelectionText() string {
 	return t.Text(from, to)
 }
 
-// selCheck clears the selection when its start has left the numbering.
-func (t *Term) selCheck() {
-	if t.sel.on && t.sel.fl < t.selBase() {
-		t.ClearSelection()
-	}
-}
-
 // selTouch clears the selection when the columns x0..x1-1 of row y, about to
-// change, may belong to its text (one column more on each side, for the head
-// of a wide character).
+// change, may belong to its text. No margin is needed for a wide character:
+// every caller widens its span to both halves of each wide character it
+// damages (put, fill, splitWide in shiftRight and deleteChars), so damage to
+// the head or the tail of one always reaches the column the selection holds.
 func (t *Term) selTouch(y, x0, x1 int) {
 	if !t.sel.on || t.selKeep {
 		return
@@ -97,7 +96,7 @@ func (t *Term) selTouch(y, x0, x1 int) {
 	if l < t.sel.fl || l > t.sel.tl {
 		return
 	}
-	if l == t.sel.fl && x1 < t.sel.fc || l == t.sel.tl && x0 > t.sel.tc+1 {
+	if l == t.sel.fl && x1 <= t.sel.fc || l == t.sel.tl && x0 > t.sel.tc {
 		return
 	}
 	t.ClearSelection()

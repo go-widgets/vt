@@ -433,7 +433,6 @@ func (t *Term) Resize(cols, rows int) bool {
 func (t *Term) Write(p []byte) {
 	before := t.look()
 	t.feedAll(p)
-	t.selCheck()
 	if t.look() != before {
 		t.ver++
 	}
@@ -453,7 +452,6 @@ func (t *Term) feedAll(p []byte) {
 func (t *Term) WriteString(s string) {
 	before := t.look()
 	t.feedString(s)
-	t.selCheck()
 	if t.look() != before {
 		t.ver++
 	}

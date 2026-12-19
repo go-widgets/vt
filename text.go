@@ -45,7 +45,9 @@ func (t *Term) ViewPos(row, col int) Pos {
 // receive them). It only grows.
 //
 // It is a history-only counter and NOT a way to anchor a selection: it also
-// grows on the alternate screen (ED 3) while the rows there stay put, it does
+// grows by the history lines that ED 3 drops when it arrives on the alternate
+// screen (ED 3 clears the main screen's history, as xterm's does; with no
+// history it adds nothing) while the rows there stay put, it does
 // not grow when a top-anchored partial region pushes a line and moves the rows
 // below it (limit above 0), it does when the same region pushes at limit 0
 // though those rows did not move, and it ignores writes and scrolls that

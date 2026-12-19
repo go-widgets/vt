@@ -1,0 +1,11 @@
+go test fuzz v1
+[]byte("a\r\nb\r\nc\x1b[3;1H\n\n\n\n\n\x1b[6n")
+uint8(3)
+uint8(2)
+uint8(0)
+uint8(0)
+uint8(0)
+uint8(2)
+uint8(3)
+uint8(6)
+uint8(2)

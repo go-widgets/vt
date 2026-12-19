@@ -110,7 +110,6 @@ func (t *Term) SetScrollbackLimit(n int) {
 		t.sb.drop()
 	}
 	t.viewOff = min(t.viewOff, t.sb.n)
-	t.selCheck()
 	t.markAll()
 }
 
@@ -133,7 +132,6 @@ func (t *Term) ScrollbackLine(i int) []Cell {
 // ClearScrollback drops all history (what ED 3, CSI 3 J, asks for).
 func (t *Term) ClearScrollback() {
 	t.sb.clear()
-	t.selCheck()
 	t.viewOff = 0
 	t.markAll()
 }

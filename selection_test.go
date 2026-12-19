@@ -211,8 +211,13 @@ func checkSelection(t *testing.T, tm *Term, data []byte) {
 	want := tm.SelectionText()
 	// the second half, a byte at a time then whole, checking after each write
 	step := max(1, (n-h)/8)
-	for i := h; i < n; i += step {
-		tm.Write(data[i:min(n, i+step)])
+	for k, i := 0, h; i < n; k, i = k+1, i+step {
+		// both entry points, so each one's own selection handling is seen
+		if k%2 == 0 {
+			tm.Write(data[i:min(n, i+step)])
+		} else {
+			tm.WriteString(string(data[i:min(n, i+step)]))
+		}
 		if _, _, ok := tm.Selection(); ok {
 			if got := tm.SelectionText(); got != want {
 				t.Fatalf("selection text changed: %q, was %q", got, want)
@@ -228,5 +233,122 @@ func TestSelectionOracleSeeds(t *testing.T) {
 		"日本語日本語日本語\x1b[2J\x1b[H日本語\x1b[3L\x1b[2M",
 	} {
 		checkSelection(t, New(10, 4), []byte(s+s))
+	}
+}
+
+// The scroll that keeps every line must not leave the "keep" state on: an edit
+// under the selection after it has to clear it.
+func TestSelectionKeepEndsWithTheScroll(t *testing.T) {
+	tm := New(10, 3)
+	tm.WriteString("abc\r\ndef\r\nghi")
+	tm.SetSelection(Pos{1, 0}, Pos{1, 2})
+	tm.WriteString("\n") // full-screen scroll into history: kept
+	if tm.SelectionText() != "def" {
+		t.Fatalf("the scroll lost it: %q", tm.SelectionText())
+	}
+	tm.WriteString("\x1b[1;1HX") // "def" is on row 0 now
+	if _, _, ok := tm.Selection(); ok {
+		t.Fatal("an edit under the selection after a scroll kept it")
+	}
+}
+
+// With history, a row's Line is ScrollbackLen+row: the live rows and the
+// history rows must not be mixed up.
+func TestSelectionWithHistory(t *testing.T) {
+	build := func() *Term {
+		tm := New(10, 3)
+		tm.WriteString("h0\r\nh1\r\nh2\r\nl0\r\nl1\r\nl2")
+		if tm.ScrollbackLen() != 3 {
+			t.Fatal("the setup is wrong")
+		}
+		return tm
+	}
+	tm := build() // a selection on a live row, edited
+	tm.SetSelection(Pos{4, 0}, Pos{4, 1})
+	tm.WriteString("\x1b[2;1HX")
+	if _, _, ok := tm.Selection(); ok {
+		t.Error("an edit under a live-row selection kept it")
+	}
+	tm = build() // a selection in history, an edit on the live row of the same index
+	tm.SetSelection(Pos{1, 0}, Pos{1, 1})
+	tm.WriteString("\x1b[2;1HX")
+	if tm.SelectionText() != "h1" {
+		t.Errorf("an edit of a live row cleared a history selection: %q", tm.SelectionText())
+	}
+}
+
+// A reply is written while a stream is still being read: what Selection says
+// then must already be consistent with the lines that left the numbering.
+func TestSelectionInReply(t *testing.T) {
+	tm := New(10, 3)
+	tm.SetScrollbackLimit(0)
+	tm.WriteString("a\r\nb\r\nc")
+	tm.SetSelection(Pos{0, 0}, Pos{0, 0})
+	seen := false
+	tm.SetReply(func([]byte) {
+		seen = true
+		if from, _, ok := tm.Selection(); ok {
+			t.Errorf("a selection whose line left the numbering is reported at %v", from)
+		}
+	})
+	tm.Write([]byte("\n\x1b[5n"))
+	if !seen {
+		t.Fatal("no reply")
+	}
+}
+
+// A wide character takes two cells: a selection that starts on its tail or ends
+// on its head covers it whole, so an edit of the neighbouring cell of it is an
+// edit of the selection.
+func TestSelectionWideMargin(t *testing.T) {
+	set := func(from, to int) *Term {
+		tm := New(10, 2)
+		tm.WriteString("a日b") // a at 0, the character at 1-2, b at 3
+		tm.SetSelection(Pos{0, from}, Pos{0, to})
+		return tm
+	}
+	tm := set(2, 3) // starts on the tail
+	tm.WriteString("\x1b[1;2HX")
+	if _, _, ok := tm.Selection(); ok {
+		t.Error("an edit of the head of a character a selection starts in kept it")
+	}
+	tm = set(0, 1) // ends on the head
+	tm.WriteString("\x1b[1;3HY")
+	if _, _, ok := tm.Selection(); ok {
+		t.Error("an edit of the tail of a character a selection ends on kept it")
+	}
+}
+
+// Write([]byte) and WriteString clear a selection alike.
+func TestSelectionWriteEntryPoints(t *testing.T) {
+	for name, w := range map[string]func(*Term, string){
+		"Write":       func(tm *Term, s string) { tm.Write([]byte(s)) },
+		"WriteString": func(tm *Term, s string) { tm.WriteString(s) },
+	} {
+		tm := New(10, 3)
+		w(tm, "abc")
+		tm.SetSelection(Pos{0, 0}, Pos{0, 2})
+		w(tm, "\x1b[1;2HX")
+		if _, _, ok := tm.Selection(); ok {
+			t.Errorf("%s: an edit under the selection kept it", name)
+		}
+	}
+}
+
+// ED 3 on the alternate screen drops the main screen's history, and each line
+// it drops leaves the numbering; with no history it drops nothing.
+func TestEvictedAltED3(t *testing.T) {
+	tm := New(10, 2)
+	tm.WriteString("\x1b[?1049h\x1b[3J")
+	if tm.Evicted() != 0 {
+		t.Errorf("ED 3 with no history evicted %d", tm.Evicted())
+	}
+	tm.WriteString("\x1b[?1049l1\r\n2\r\n3")
+	if tm.ScrollbackLen() != 1 {
+		t.Fatalf("history %d", tm.ScrollbackLen())
+	}
+	tm.WriteString("\x1b[?1049h\x1b[3J")
+	if tm.Evicted() != 1 || tm.ScrollbackLen() != 0 {
+		t.Errorf("ED 3 on the alternate screen: evicted %d, history %d", tm.Evicted(), tm.ScrollbackLen())
 	}
 }
