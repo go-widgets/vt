@@ -31,6 +31,7 @@
 package vt
 
 import (
+	"slices"
 	"unicode"
 	"unicode/utf8"
 )
@@ -1174,8 +1175,13 @@ func (t *Term) scrollUp(top, bot, n int) {
 	n = min(n, bot-top+1)
 	t.scrolled(top, bot)
 	w := t.wraps()
+	// Move the row slices, not the cells: rotating rows top..bot left by n
+	// leaves the n scrolled-out rows at the bottom, to be blanked below.
+	rows := t.g[top : bot+1]
+	slices.Reverse(rows[:n])
+	slices.Reverse(rows[n:])
+	slices.Reverse(rows)
 	for y := top; y <= bot-n; y++ {
-		copy(t.g[y], t.g[y+n])
 		w[y] = w[y+n]
 	}
 	t.markRows(top, bot-n+1)
