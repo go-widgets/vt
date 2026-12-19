@@ -217,3 +217,26 @@ func TestAPrintedCharacterJoinsTheRun(t *testing.T) {
 		t.Fatalf("flushed run of %d, damaged %v", tm.runN, damaged(tm))
 	}
 }
+
+// feedAll sends printable ASCII at the ground state to asciiRun, and nothing
+// else: the two paths settle the same cells, so the bytes it took are the only
+// witness of which one ran.
+func TestFeedAllSendsPrintableASCIIToTheRunPath(t *testing.T) {
+	tm := New(80, 24)
+	tm.Write([]byte("hello"))
+	if tm.asciiTaken != 5 {
+		t.Errorf("5 printable bytes: asciiRun took %d, want 5", tm.asciiTaken)
+	}
+	tm.Write([]byte("\x1b[1mab")) // an escape sequence is the parser's, the two letters after it the run's
+	if tm.asciiTaken != 7 {
+		t.Errorf("after an escape sequence and 2 letters: asciiRun took %d in all, want 7", tm.asciiTaken)
+	}
+	tm.Write([]byte("\xc3a")) // a UTF-8 lead is pending: the letter that breaks it goes to the parser
+	if tm.asciiTaken != 7 {
+		t.Errorf("a letter after a UTF-8 lead: asciiRun took %d in all, want 7", tm.asciiTaken)
+	}
+	tm.Write([]byte("\x1b7")) // an escape is open: its operand is not text
+	if tm.asciiTaken != 7 {
+		t.Errorf("an escape operand: asciiRun took %d in all, want 7", tm.asciiTaken)
+	}
+}

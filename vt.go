@@ -170,6 +170,10 @@ type Term struct {
 	dirty []span // per row, the columns changed since the damage was cleared
 	full  bool   // the whole screen must be redrawn
 	work  uint64
+	// asciiTaken counts the bytes asciiRun took: the only observable difference
+	// between the run path and the byte-by-byte one, which settle the same
+	// cells, so a test can tell that feedAll sent printable ASCII to it.
+	asciiTaken uint64
 
 	modes Mode
 	reply func([]byte)
@@ -536,6 +540,7 @@ func (t *Term) asciiRun(p []byte) int {
 	}
 	t.last = rune(p[i-1])
 	t.work += uint64(i)
+	t.asciiTaken += uint64(i)
 	t.x += i
 	if t.x >= t.cols {
 		t.x = t.cols - 1
