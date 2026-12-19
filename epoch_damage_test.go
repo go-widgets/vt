@@ -158,6 +158,26 @@ func TestRewritingASelectedCellStillClearsTheSelection(t *testing.T) {
 	}
 }
 
+// Blanks erased over blanks are no damage, but the erase is a write: it still
+// clears a selection over them (fill's call to rewrote).
+func TestErasingSelectedBlanksStillClearsTheSelection(t *testing.T) {
+	for _, w := range []string{"\x1b[1;1H\x1b[K", "\x1b[1;1H\x1b[2K", "\x1b[1;1H\x1b[1K", "\x1b[2J"} {
+		tm := New(10, 4)
+		tm.SetSelection(Pos{0, 0}, Pos{0, 2})
+		if _, _, ok := tm.Selection(); !ok {
+			t.Fatal("the selection was not made")
+		}
+		tm.ClearDamage()
+		tm.WriteString(w)
+		if tm.Damage() != DamageNone {
+			t.Errorf("%q: blanks over blanks damaged the screen", w)
+		}
+		if _, _, ok := tm.Selection(); ok {
+			t.Errorf("%q: the selection survived an erase over it", w)
+		}
+	}
+}
+
 // A wide character that does not fit sets a spacer on a blank last column; the
 // column is damage though the fill that preceded it changed nothing.
 func TestASpacerOverABlankCellIsDamage(t *testing.T) {

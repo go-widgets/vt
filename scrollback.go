@@ -145,6 +145,13 @@ func (t *Term) pushScrollback(n int) {
 	if t.viewOff > 0 {
 		// a scrolled view stays on the same lines
 		t.viewOff = min(t.viewOff+n, t.sb.n)
+		// The view now shows other lines: a top-anchored region that is not the
+		// whole screen moves no row of its own (a blank one scrolls into blank),
+		// so nothing else would report it. A whole-screen scroll is reported by
+		// scrolled.
+		if t.bot < t.rows-1 {
+			t.markAll()
+		}
 	}
 }
 

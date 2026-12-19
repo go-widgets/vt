@@ -39,6 +39,11 @@ go get github.com/go-widgets/vt
   - `ClearDamage` forgets it once the host has drawn. The cycle allocates
     nothing; `TakeDirty` lists the rows and clears in one call.
   - The cursor is not damage: a host draws it from `Cursor`.
+  - Rewriting a cell with the value it already holds is not damage either:
+    `Version` still moves and the selection is still cleared. A scrolled-back
+    view is damaged whenever what it shows changes.
+  - `Epoch` counts the switches of the screen in use (alternate screen, reset):
+    compare it before and after a `Write` to know the screen was replaced.
 
   `Runs` turns a row into runs of equal style.
 
@@ -129,7 +134,10 @@ tracked in go-widgets/toolkit.
   cells themselves: random prints (insert mode or not), ICH, DCH, ECH and EL on
   rows of 1 to 9 columns must match a naive model cell for cell, a wrong cell
   inside the span included. `TestDamageAllocs` asserts the
-  damage cycle allocates nothing.
+  damage cycle allocates nothing. `FuzzViewDamage` and
+  `TestViewDamageOnGeneratedStreams` use an oracle independent of the damage
+  code: every `ViewCell` that differs after a write (scrolled-back views,
+  partial regions, eviction, resizes) must lie inside the reported damage.
 - `FuzzText` asserts `Text` over random ranges never panics, is valid UTF-8,
   is symmetric in its arguments and stays within its bound (also with the cap
   lowered); its corpus is committed in `testdata/fuzz/FuzzText`, and

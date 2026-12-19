@@ -297,7 +297,10 @@ func (t *Term) Cell(y, x int) Cell {
 
 // Damage says how much of the screen changed since the damage was last
 // cleared. The cursor is not damage: a host draws it from Cursor, as Ghostty's
-// renderer does.
+// renderer does. Rewriting a cell with the value it already holds is not damage
+// either (Version still moves, and the selection is still cleared). What a
+// scrolled-back view shows is damaged when it changes, whatever the live screen
+// did.
 func (t *Term) Damage() Damage {
 	if t.full {
 		return DamageFull
@@ -326,7 +329,8 @@ func (t *Term) DirtyRows(dst []int) []int {
 
 // DirtySpan is the columns [x0, x1) of row y changed since the damage was last
 // cleared; x0 == x1 when the row is clean or outside the screen. Outside the
-// span the row is as it was, so a host may redraw only that part of it.
+// span the row is as it was, so a host may redraw only that part of it. A cell
+// rewritten with the value it holds is not in the span.
 func (t *Term) DirtySpan(y int) (x0, x1 int) {
 	if y < 0 || y >= t.rows {
 		return 0, 0
@@ -374,7 +378,7 @@ func (t *Term) mark(y, x0, x1 int) {
 // markRows is mark(y, 0, cols) for each row y0 <= y < y1, in one pass: the
 // view and Full checks are made once, not per row. Same damage, same Version.
 func (t *Term) markRows(y0, y1 int) {
-	if y0 >= y1 { // nothing shifted: not even a scrolled-back view is damaged
+	if y0 >= y1 { // no row of the screen shifted; a scroll that moves a scrolled-back view reports it in pushScrollback
 		return
 	}
 	for y := y0; y < y1 && t.sel.on; y++ {
