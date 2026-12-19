@@ -3,6 +3,7 @@ package vt
 import (
 	"fmt"
 	"math/rand"
+	"strings"
 	"testing"
 )
 
@@ -20,6 +21,8 @@ var runTokens = []string{
 	"\x1b[4h", "\x1b[4l", "\x1b[?7l", "\x1b[?7h", "\x1b[2;4r", "\x1b[r",
 	"\x1b[S", "\x1b[T", "\x1b[@", "\x1b[2@", "\x1b[P", "\x1b[2P", "\x1b[3X", "\x1b[L", "\x1b[M",
 	"\x1b[3b", "\x1b[40b", "\x1bM", "\x1bD", "\x1bE", "\x1b(0", "\x1b(B", "lqqk",
+	strings.Repeat("0123456789", 7) + "012345678", strings.Repeat("abcdefghij", 8), strings.Repeat("z", 81),
+	"日a", "a日", "日日日", "ab日cd", "e\u0301abc", "abc\u0301", "\x1b[1;1Habc日", "\x1b[1;79H日", "\x1b[1;80Hxy",
 	"\x1b[?1049h", "\x1b[?1049l", "\x1b[?47h", "\x1b[?47l", "\x1b[?25l", "\x1b[?25h", "\x1bc",
 }
 
