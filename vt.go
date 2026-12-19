@@ -14,7 +14,7 @@
 // screen needs: the C0 controls BS HT LF VT FF CR SO SI; ESC 7 8 c D E M H and
 // the designation of the DEC special graphics set; CSI @ A B C D E F G H I J K
 // L M P S T X Z ^ ` a b d e f g h l m r s u, with the private modes 6 7 25 47
-// 1047 1049 and the insert mode 4; SGR with 16, 256 and direct colours (the
+// 1047 1049 and the ANSI modes 4 (insert) and 20 (new line); SGR with 16, 256 and direct colours (the
 // semicolon and the colon forms). OSC, DCS, APC, PM and SOS strings are read
 // to their terminator and dropped. The 8-bit C1 controls are not recognised
 // (a code point U+0080..U+009F is dropped), so that UTF-8 text cannot start a
@@ -23,9 +23,17 @@
 // Every operation is bounded by the screen's size; Work counts the cells the
 // stream made it touch, so that a caller can refuse a stream that makes the
 // emulator do far more than it was given bytes.
+//
+// A host that copies and redraws uses three more things (text.go): Text, the
+// text between two positions of the whole history, with autowrapped lines
+// joined as Ghostty does; Version, which changes whenever the model does, so
+// that a frame can be skipped; and SetNewlineMode, LF returning the carriage.
 package vt
 
-import "unicode/utf8"
+import (
+	"unicode"
+	"unicode/utf8"
+)
 
 // Attr is a set of text attributes.
 type Attr uint8
@@ -165,6 +173,12 @@ type Term struct {
 
 	modes Mode
 	reply func([]byte)
+
+	sel     selState
+	selKeep bool // a scroll that keeps every line: its row copies change no text
+
+	ver uint64 // Version
+	lnm bool   // new line mode: LF also returns the carriage
 }
 
 // span is the columns [lo, hi) of a row that changed; lo == hi is a clean row.
@@ -231,6 +245,7 @@ func (t *Term) reset() {
 	}
 	clear(t.wrapMain)
 	clear(t.wrapAlt)
+	t.ClearSelection()
 	t.sb.clear()
 	t.viewOff = 0
 	t.g, t.useAlt = t.main, false
@@ -244,7 +259,7 @@ func (t *Term) reset() {
 		t.tabs[i] = i%8 == 0
 	}
 	t.st, t.utfNeed = stGround, 0
-	t.modes = 0
+	t.modes, t.lnm = 0, false
 	t.markAll()
 }
 
@@ -328,6 +343,8 @@ func (t *Term) TakeDirty() []int {
 // not at all, so any change is Full damage (vt#8 did the same in TakeDirty).
 // Under Full every span already covers its whole row: nothing to record.
 func (t *Term) mark(y, x0, x1 int) {
+	t.selTouch(y, x0, x1)
+	t.ver++
 	if t.full {
 		return
 	}
@@ -345,6 +362,7 @@ func (t *Term) mark(y, x0, x1 int) {
 
 // markAll damages the whole screen. It touches a span per row, which Work counts.
 func (t *Term) markAll() {
+	t.ver++
 	t.full = true
 	t.work += uint64(len(t.dirty))
 	for i := range t.dirty {
@@ -382,6 +400,7 @@ func (t *Term) Resize(cols, rows int) bool {
 		return g
 	}
 	// the main screen and its history are reflowed, the alternate screen cropped
+	t.ClearSelection() // its lines are renumbered
 	t.reflowMain(cols, rows)
 	t.alt, t.wrapAlt = move(t.alt), make([]bool, rows)
 	if t.useAlt {
@@ -412,6 +431,14 @@ func (t *Term) Resize(cols, rows int) bool {
 // Write feeds the terminal bytes the program wrote. A sequence or a UTF-8
 // character may be split between two calls.
 func (t *Term) Write(p []byte) {
+	before := t.look()
+	t.feedAll(p)
+	if t.look() != before {
+		t.ver++
+	}
+}
+
+func (t *Term) feedAll(p []byte) {
 	for _, b := range p {
 		if t.st == stGround && t.utfNeed == 0 && b >= 0x20 && b < 0x7f {
 			t.print(rune(b))
@@ -423,6 +450,14 @@ func (t *Term) Write(p []byte) {
 
 // WriteString is Write for a string.
 func (t *Term) WriteString(s string) {
+	before := t.look()
+	t.feedString(s)
+	if t.look() != before {
+		t.ver++
+	}
+}
+
+func (t *Term) feedString(s string) {
 	for i := 0; i < len(s); i++ {
 		b := s[i]
 		if t.st == stGround && t.utfNeed == 0 && b >= 0x20 && b < 0x7f {
@@ -550,6 +585,9 @@ func (t *Term) control(b byte) {
 		t.tab(1)
 	case 0x0a, 0x0b, 0x0c:
 		t.index()
+		if t.lnm {
+			t.x = 0
+		}
 	case 0x0d:
 		t.x, t.wrap = 0, false
 	case 0x0e:
@@ -791,6 +829,9 @@ func (t *Term) csi(final byte) {
 			if t.raw(i) == 4 {
 				t.insert = final == 'h'
 			}
+			if t.raw(i) == 20 {
+				t.lnm = final == 'h'
+			}
 		}
 	case 'm':
 		t.sgr()
@@ -833,6 +874,7 @@ func (t *Term) setMode(n int, on bool) {
 		if on == t.useAlt {
 			return
 		}
+		t.ClearSelection() // it belongs to the screen it was made on
 		if on {
 			if n == 1049 {
 				t.saveCursor()
@@ -985,6 +1027,13 @@ func (t *Term) eraseLine(mode int) {
 // produces history (ghostty, Terminal.index).
 func (t *Term) scrollOut(n int) {
 	if t.top == 0 && !t.useAlt {
+		if t.bot < t.rows-1 {
+			// the rows below the region keep their place on the screen but not
+			// their line number: the selection cannot follow them
+			t.ClearSelection()
+		} else {
+			t.selKeep = true // scrollUp moves every line without changing it
+		}
 		t.pushScrollback(min(n, t.bot+1))
 	}
 }
@@ -1019,6 +1068,7 @@ func (t *Term) scrollUp(top, bot, n int) {
 	for y := bot - n + 1; y <= bot; y++ {
 		t.fill(y, 0, t.cols)
 	}
+	t.selKeep = false
 	t.work += uint64((bot - top + 1) * t.cols)
 }
 
@@ -1320,6 +1370,24 @@ func extColor(s []int) (Color, bool) {
 func Width(r rune) int {
 	switch {
 	case r < 0x20 || r == 0x7f:
+		return 0
+	case r < 0xad:
+		return 1
+	case unicode.Is(unicode.Cf, r):
+		// A format character shows nothing (bidi marks, joiners, tags, ...),
+		// except the few that Ghostty gives width 1
+		// (src/build/uucode_config.zig:119-122, via uucode's wcwidth_standalone
+		// in components.zig): U+00AD, the soft hyphen, which IS
+		// Default_Ignorable_Code_Point but is a uucode wcwidth exception (width
+		// 1, as terminals draw it); the Prepend code points (the prepended
+		// concatenation marks), kept at their standalone width 1; and the
+		// interlinear annotation marks and the Egyptian format controls, which
+		// are not ignorable.
+		if r == 0xad || r >= 0x600 && r <= 0x605 || r == 0x6dd || r == 0x70f ||
+			r == 0x890 || r == 0x891 || r == 0x8e2 || r == 0x110bd || r == 0x110cd ||
+			r >= 0xfff9 && r <= 0xfffb || r >= 0x13430 && r <= 0x1343f {
+			return 1
+		}
 		return 0
 	case r < 0x300:
 		return 1

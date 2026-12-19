@@ -74,6 +74,39 @@ for y := 0; y < t.Rows(); y++ {
   its history: wrapped rows are rejoined and re-split, wide characters stay
   whole, the cursor stays on its character, and growing taller pulls history back.
 
+- **Selection text:** `Text(from, to Pos)` returns the text between two
+  positions, both included and in either order, over the history and the live
+  screen: `Pos{Line, Col}` with line 0 the oldest history line (`Lines` counts
+  them; on the alternate screen, which has no history, line 0 is the top row).
+  As in Ghostty's `selectionString` (unwrap and trim on), lines that autowrap
+  joined are joined with nothing between, other line ends are `"\n"`, trailing
+  blanks of a line and blank lines at the end are dropped (a cell is blank by
+  its content, not its background), concealed (SGR 8) text is copied as blanks,
+  and a wide character is written once. The cost is the cells selected plus one
+  step per line; the result is cut at 16 MiB, on a character boundary.
+  `ViewPos(row, col)` maps a cell of the view to its `Pos` (scrolled history or
+  the alternate screen; row and col are clamped to the view).
+- **Owned selection:** as in Ghostty (`Screen.zig:3024-3077`, `Terminal.zig:5817`),
+  the terminal holds the selection: `SetSelection(from, to)`, `ClearSelection`,
+  `Selection() (from, to, ok)` and `SelectionText`. It follows the text while
+  the screen scrolls into history, and is cleared when its start leaves the
+  history (Ghostty clamps instead), when a cell inside it changes, on a screen
+  switch, `Resize` and a reset; every change bumps `Version`. A host must use
+  it and NOT `Evicted`, a history-only counter that cannot anchor a selection
+  (it grows on the alternate screen on ED 3, and does not see a top-anchored
+  partial DECSTBM region move the rows below it).
+  Format characters (Unicode Cf) that Ghostty ignores have width 0 and are not
+  stored; the soft hyphen (Default_Ignorable, but a uucode wcwidth exception of
+  width 1) and the prepended concatenation marks (U+0600-0605, U+06DD, U+070F,
+  U+0890-0891, U+08E2, U+110BD, U+110CD) have width 1, as in Ghostty.
+- **Version:** `Version` changes whenever a write, resize, view scroll or
+  history change alters what the screen shows (a cell, the cursor, its
+  visibility, a recorded mode), so a view skips a frame when it is unchanged.
+- **New line mode:** `SetNewlineMode(true)`, or `CSI 20 h` (`CSI 20 l` clears
+  it, DECRQM reports it, a reset clears it), makes LF, VT and FF also return the
+  carriage, as Ghostty's `linefeed` mode and xterm.js's `convertEol` do; IND
+  (`ESC D`) does not.
+
 ## Origin
 
 It moved here from `internal/vt` of `github.com/go-slides/slides`, with its
@@ -97,6 +130,10 @@ tracked in go-widgets/toolkit.
   rows of 1 to 9 columns must match a naive model cell for cell, a wrong cell
   inside the span included. `TestDamageAllocs` asserts the
   damage cycle allocates nothing.
+- `FuzzText` asserts `Text` over random ranges never panics, is valid UTF-8,
+  is symmetric in its arguments and stays within its bound (also with the cap
+  lowered); its corpus is committed in `testdata/fuzz/FuzzText`, and
+  `FuzzWrite` runs the same check after every stream.
 - `TestBombStaysBounded` asserts a scroll bomb is refused within its bounds.
 - CI runs on Linux (amd64 and arm64), macOS, Windows, 32-bit Linux and
   `GOOS=js GOARCH=wasm`, cross-vets the six 64-bit Linux architectures, and

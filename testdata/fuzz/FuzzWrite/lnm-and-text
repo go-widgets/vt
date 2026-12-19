@@ -1,0 +1,4 @@
+go test fuzz v1
+[]byte("\x1b[20hab\ncd\x0b日本\x1b[20l\x0c\x1b[20$p\x1b[4;20h\x1b[?1049h日\x1b[?1049lz")
+uint8(3)
+uint8(2)

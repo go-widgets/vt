@@ -38,6 +38,7 @@ type scrollback struct {
 	head, n int
 	cells   int
 	limit   int
+	evicted uint64 // lines dropped from the top, ever
 }
 
 func (s *scrollback) at(i int) *sbLine { return &s.lines[(s.head+i)%len(s.lines)] }
@@ -50,10 +51,14 @@ func (s *scrollback) drop() []Cell {
 	*l = sbLine{}
 	s.head = (s.head + 1) % len(s.lines)
 	s.n--
+	s.evicted++
 	return buf
 }
 
 func (s *scrollback) push(row []Cell, wrapped bool) {
+	if s.limit == 0 {
+		s.evicted++ // no history to take it: the line leaves the numbering at once
+	}
 	end := len(row)
 	if !wrapped {
 		for end > 0 && blankCell(row[end-1]) {
@@ -92,6 +97,7 @@ func (s *scrollback) truncate(m int) {
 }
 
 func (s *scrollback) clear() {
+	s.evicted += uint64(s.n)
 	s.lines, s.head, s.n, s.cells = nil, 0, 0, 0
 }
 

@@ -121,6 +121,8 @@ func (t *Term) reportMode(n int, private bool) {
 		}
 	} else if n == 4 {
 		pm = on(t.insert)
+	} else if n == 20 {
+		pm = on(t.lnm)
 	}
 	p := ""
 	if private {

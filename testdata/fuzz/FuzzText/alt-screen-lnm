@@ -1,0 +1,8 @@
+go test fuzz v1
+[]byte("x\x1b[20h\n\n\x1b[?1049hxxxxxxxxxxxxxxxxxxxxxx\x1b[?1049l\n\n\n\n")
+uint8(5)
+uint8(2)
+int16(0)
+int16(0)
+int16(32767)
+int16(-32768)
