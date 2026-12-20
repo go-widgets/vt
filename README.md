@@ -185,17 +185,20 @@ Counts are in millions, net of each program's own empty-file run, median of 5
 runs (min-max spread under 0.5 %), 32 MiB inputs, 120x80, scrollback off,
 measured once on one machine (Apple silicon, macOS, Darwin 27.3.0, Go 1.27.5).
 
-| input | vt v0.6.0 | vt v0.6.1 | ghostty | vt/ghostty, v0.6.0 then v0.6.1 |
-|---|---|---|---|---|
-| ascii | 18803 | 3998 | 596 | 31.5, 6.7 |
-| utf8 | 14858 | 6943 | 1819 | 8.2, 3.8 |
-| sgr | 8771 | 4153 | 1603 | 5.5, 2.6 |
+| input | vt v0.6.0 | vt v0.6.1 | vt v0.6.2 | ghostty | vt/ghostty, v0.6.0, v0.6.1 then v0.6.2 |
+|---|---|---|---|---|---|
+| ascii | 18803 | 3998 | 3517 | 596 | 31.5, 6.7, 5.9 |
+| utf8 | 14858 | 6943 | 6679 | 1819 | 8.2, 3.8, 3.7 |
+| sgr | 8771 | 4153 | 4003 | 1603 | 5.5, 2.6, 2.5 |
 
-The vt v0.6.1 column was taken on commit `80172f4`, whose source tree is
-identical to the v0.6.1 tag (same tree hash `8413b11`); v0.6.1 is v0.6.0 plus
-the scrollUp row rotation (go-widgets/vt#13). The ghostty figure is the one
-printed by each of the two `count` runs (596 and 598, 1819 and 1818, 1603 and
-1604), shown as the first.
+The vt v0.6.2 column is the v0.6.2 tag (`5985384`), measured last. The vt
+v0.6.1 column was taken on commit `80172f4`, whose source tree is identical to
+the v0.6.1 tag (same tree hash `8413b11`); v0.6.1 is v0.6.0 plus the scrollUp
+row rotation (go-widgets/vt#13), and v0.6.2 skips rewriting the damage spans
+while the damage is already Full (go-widgets/vt#14). The ghostty figure is the
+one printed by the earlier `count` runs (596 and 598, 1819 and 1818, 1603 and
+1604), shown as the first; the v0.6.2 run, with the same `ghostty-bench` binary
+and the same inputs, printed 596, 1818 and 1602, within 0.2 % of those; the first figures are kept.
 
 To reproduce:
 
@@ -227,7 +230,7 @@ built with; a `go.work` file placing a checkout of the other version next to
   by `terminal-stream`, so the stub does not change what is measured.
 - Screen contents: `vtbench stream --dump` printed byte-identical screens
   for v0.6.0 and for the row rotation on all three inputs (and on ascii with
-  100 history lines). `ghostty-bench` cannot dump its screen, so the contents
+  100 history lines), and for v0.6.1 and v0.6.2 on the same four runs. `ghostty-bench` cannot dump its screen, so the contents
   vt and Ghostty end with are **not compared**: equality with Ghostty is
   unverified, and the counts compare work done, not results.
 - Allocations: vt makes none per fed byte over the 32 MiB.
