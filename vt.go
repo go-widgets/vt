@@ -170,6 +170,10 @@ type Term struct {
 	dirty []span // per row, the columns changed since the damage was cleared
 	full  bool   // the whole screen must be redrawn
 	work  uint64
+	// asciiTaken counts the bytes asciiRun took: the only observable difference
+	// between the run path and the byte-by-byte one, which settle the same
+	// cells, so a test can tell that feedAll sent printable ASCII to it.
+	asciiTaken uint64
 
 	modes Mode
 	reply func([]byte)
@@ -177,8 +181,14 @@ type Term struct {
 	sel     selState
 	selKeep bool // a scroll that keeps every line: its row copies change no text
 
-	ver uint64 // Version
-	lnm bool   // new line mode: LF also returns the carriage
+	// the run of characters printRun has printed and flushRun has not yet settled
+	runN                               int // characters in it; 0 = none
+	runY, runLo, runHi, runDlo, runDhi int
+	perCell                            bool // test hook: settle every character on its own
+
+	ver   uint64 // Version
+	epoch uint64 // Epoch
+	lnm   bool   // new line mode: LF also returns the carriage
 }
 
 // span is the columns [lo, hi) of a row that changed; lo == hi is a clean row.
@@ -236,6 +246,7 @@ func (t *Term) grid(cols, rows int) [][]Cell {
 }
 
 func (t *Term) reset() {
+	t.epoch++
 	for _, g := range [][][]Cell{t.main, t.alt} {
 		for _, row := range g {
 			for i := range row {
@@ -286,7 +297,10 @@ func (t *Term) Cell(y, x int) Cell {
 
 // Damage says how much of the screen changed since the damage was last
 // cleared. The cursor is not damage: a host draws it from Cursor, as Ghostty's
-// renderer does.
+// renderer does. Rewriting a cell with the value it already holds is not damage
+// either (Version still moves, and the selection is still cleared). What a
+// scrolled-back view shows is damaged when it changes, whatever the live screen
+// did.
 func (t *Term) Damage() Damage {
 	if t.full {
 		return DamageFull
@@ -315,7 +329,8 @@ func (t *Term) DirtyRows(dst []int) []int {
 
 // DirtySpan is the columns [x0, x1) of row y changed since the damage was last
 // cleared; x0 == x1 when the row is clean or outside the screen. Outside the
-// span the row is as it was, so a host may redraw only that part of it.
+// span the row is as it was, so a host may redraw only that part of it. A cell
+// rewritten with the value it holds is not in the span.
 func (t *Term) DirtySpan(y int) (x0, x1 int) {
 	if y < 0 || y >= t.rows {
 		return 0, 0
@@ -358,6 +373,36 @@ func (t *Term) mark(y, x0, x1 int) {
 		return
 	}
 	s.lo, s.hi = min(s.lo, uint16(x0)), max(s.hi, uint16(x1))
+}
+
+// markRows is mark(y, 0, cols) for each row y0 <= y < y1, in one pass: the
+// view and Full checks are made once, not per row. Same damage, same Version.
+func (t *Term) markRows(y0, y1 int) {
+	if y0 >= y1 { // no row of the screen shifted; a scroll that moves a scrolled-back view reports it in pushScrollback
+		return
+	}
+	for y := y0; y < y1 && t.sel.on; y++ {
+		t.selTouch(y, 0, t.cols)
+	}
+	t.ver += uint64(y1 - y0)
+	if t.full {
+		return
+	}
+	if t.ViewOffset() > 0 {
+		t.markAll()
+		return
+	}
+	for y := y0; y < y1; y++ {
+		t.dirty[y] = span{0, uint16(t.cols)}
+	}
+}
+
+// rewrote records that columns [x0, x1) of row y were written with the value
+// they held: nothing is damaged, but it is still a write to the selection
+// (which a cell written inside it clears, changed or not) and to Version.
+func (t *Term) rewrote(y, x0, x1 int) {
+	t.selTouch(y, x0, x1)
+	t.ver++
 }
 
 // markAll damages the whole screen. It touches a span per row, which Work counts.
@@ -439,13 +484,73 @@ func (t *Term) Write(p []byte) {
 }
 
 func (t *Term) feedAll(p []byte) {
-	for _, b := range p {
+	for i := 0; i < len(p); {
+		b := p[i]
+		i++
 		if t.st == stGround && t.utfNeed == 0 && b >= 0x20 && b < 0x7f {
+			if n := t.asciiRun(p[i-1:]); n > 0 {
+				i += n - 1
+				continue
+			}
 			t.print(rune(b))
 			continue
 		}
 		t.feed(b)
 	}
+	t.flushRun()
+}
+
+// asciiRun prints the leading printable ASCII bytes of p that fit on the
+// current row, straight into the pending run, and returns how many it took
+// (0: the caller prints p[0] the long way). It stops before a cell that holds
+// half of a wide character, a pending wrap, insert mode or the DEC graphics
+// set, which print handles. What it settles is what printRun settles, per
+// character, for the same cells.
+func (t *Term) asciiRun(p []byte) int {
+	if t.perCell || t.wrap || t.insert || t.charsets[t.gl] == '0' {
+		return 0
+	}
+	row, x := t.g[t.y], t.x
+	n := min(len(p), t.cols-x)
+	fg, bg, a := t.p.fg, t.p.bg, t.p.a
+	i, lo, hi := 0, 0, 0
+	for ; i < n; i++ {
+		b := p[i]
+		c := &row[x+i]
+		if b < 0x20 || b >= 0x7f || c.Wide != 0 {
+			break
+		}
+		if nc := (Cell{R: rune(b), FG: fg, BG: bg, A: a}); *c != nc {
+			if hi == 0 {
+				lo = x + i
+			}
+			hi = x + i + 1
+			*c = nc
+		}
+	}
+	if i == 0 {
+		return 0
+	}
+	if t.runN == 0 {
+		t.runY, t.runLo, t.runDlo, t.runDhi = t.y, x, 0, 0
+	}
+	t.runHi = x + i
+	t.runN += i
+	if hi > 0 {
+		if t.runDhi == t.runDlo {
+			t.runDlo = lo
+		}
+		t.runDhi = hi
+	}
+	t.last = rune(p[i-1])
+	t.work += uint64(i)
+	t.asciiTaken += uint64(i)
+	t.x += i
+	if t.x >= t.cols {
+		t.x = t.cols - 1
+		t.wrap = true
+	}
+	return i
 }
 
 // WriteString is Write for a string.
@@ -466,6 +571,7 @@ func (t *Term) feedString(s string) {
 		}
 		t.feed(b)
 	}
+	t.flushRun()
 }
 
 func (t *Term) feed(b byte) {
@@ -483,6 +589,7 @@ func (t *Term) feed(b byte) {
 		t.utfNeed = 0
 		t.printUnicode(utf8.RuneError)
 	}
+	t.flushRun() // anything but a print may move, scroll or read what the run wrote
 	switch t.st {
 	case stOSC, stString:
 		switch {
@@ -875,6 +982,7 @@ func (t *Term) setMode(n int, on bool) {
 			return
 		}
 		t.ClearSelection() // it belongs to the screen it was made on
+		t.epoch++
 		if on {
 			if n == 1049 {
 				t.saveCursor()
@@ -980,13 +1088,19 @@ func (t *Term) fill(y, x0, x1 int) {
 		x1++
 	}
 	b := t.blank()
+	same := true
 	for x := x0; x < x1; x++ {
+		same = same && row[x] == b
 		row[x] = b
 	}
 	if x1 == t.cols {
 		t.wraps()[y] = false // what the row continued into is gone
 	}
-	t.mark(y, x0, x1)
+	if same {
+		t.rewrote(y, x0, x1) // blanks over blanks: no damage
+	} else {
+		t.mark(y, x0, x1)
+	}
 	t.work += uint64(x1 - x0)
 }
 
@@ -1063,8 +1177,8 @@ func (t *Term) scrollUp(top, bot, n int) {
 	for y := top; y <= bot-n; y++ {
 		copy(t.g[y], t.g[y+n])
 		w[y] = w[y+n]
-		t.mark(y, 0, t.cols)
 	}
+	t.markRows(top, bot-n+1)
 	for y := bot - n + 1; y <= bot; y++ {
 		t.fill(y, 0, t.cols)
 	}
@@ -1079,8 +1193,8 @@ func (t *Term) scrollDown(top, bot, n int) {
 	for y := bot; y >= top+n; y-- {
 		copy(t.g[y], t.g[y-n])
 		w[y] = w[y-n]
-		t.mark(y, 0, t.cols)
 	}
+	t.markRows(top+n, bot+1)
 	for y := top; y < top+n; y++ {
 		t.fill(y, 0, t.cols)
 	}
@@ -1188,11 +1302,18 @@ func (t *Term) printUnicode(r rune) {
 	if r >= 0x80 && r < 0xa0 {
 		return
 	}
-	w := Width(r)
+	w := 1
+	if r < 0x20 || r >= 0x7f { // the printable ASCII range is certainly one column
+		w = Width(r)
+	}
 	if w == 0 {
 		return
 	}
 	t.last = r
+	if t.printRun(r, w) {
+		return
+	}
+	t.flushRun()
 	if t.wrap {
 		t.wrap = false
 		if t.autowrap {
@@ -1208,6 +1329,7 @@ func (t *Term) printUnicode(r rune) {
 			// a wide character that does not fit goes to the next line
 			t.fill(t.y, t.x, t.cols)
 			t.g[t.y][t.cols-1].Wide = spacerHead
+			t.mark(t.y, t.cols-1, t.cols) // fill leaves the span of a blank row clean
 			t.wraps()[t.y] = true
 			t.x = 0
 			t.index()
@@ -1218,6 +1340,18 @@ func (t *Term) printUnicode(r rune) {
 	}
 	row := t.g[t.y]
 	x0, x1 := t.x, t.x+w // the columns this character changes
+	c := Cell{R: r, FG: t.p.fg, BG: t.p.bg, A: t.p.a}
+	tail := Cell{FG: t.p.fg, BG: t.p.bg, A: t.p.a, Wide: 2}
+	if w == 2 {
+		c.Wide = 1
+	}
+	if !t.insert && row[t.x] == c && (w == 1 || row[t.x+1] == tail) {
+		// the cells already hold this character: nothing changes, so no damage
+		// (the selection and the version still see a write, as before)
+		t.rewrote(t.y, x0, x1)
+		t.advance(w)
+		return
+	}
 	if t.insert {
 		x0, x1 = t.shiftRight(t.y, t.x, w), t.cols
 	}
@@ -1230,19 +1364,96 @@ func (t *Term) printUnicode(r rune) {
 		row[t.x+1] = Cell{R: ' ', BG: row[t.x+1].BG}
 		x1 = max(x1, t.x+2)
 	}
-	c := Cell{R: r, FG: t.p.fg, BG: t.p.bg, A: t.p.a}
 	if w == 2 {
-		c.Wide = 1
 		if t.x+2 < t.cols && row[t.x+1].Wide == 1 {
 			row[t.x+2] = Cell{R: ' ', BG: row[t.x+2].BG}
 			x1 = max(x1, t.x+3)
 		}
 		row[t.x] = c
-		row[t.x+1] = Cell{FG: t.p.fg, BG: t.p.bg, A: t.p.a, Wide: 2}
+		row[t.x+1] = tail
 	} else {
 		row[t.x] = c
 	}
 	t.mark(t.y, x0, x1)
+	t.advance(w)
+}
+
+// printRun prints r (w columns wide) when nothing but the cell itself has to
+// change: no pending wrap, no insert mode, no wide character to split, and the
+// character fits. It records the damage, the selection touch and the Version
+// bump in the pending run instead of one call each (flushRun settles them), and
+// reports whether it printed. A cell that already holds the character is no
+// damage, as before.
+func (t *Term) printRun(r rune, w int) bool {
+	if t.perCell || t.wrap || t.insert || t.x+w > t.cols {
+		return false
+	}
+	row, x := t.g[t.y], t.x
+	if row[x].Wide != 0 || w == 2 && x+2 < t.cols && row[x+1].Wide == 1 {
+		return false
+	}
+	c := Cell{R: r, FG: t.p.fg, BG: t.p.bg, A: t.p.a}
+	same := true
+	if w == 2 {
+		c.Wide = 1
+		tail := Cell{FG: t.p.fg, BG: t.p.bg, A: t.p.a, Wide: 2}
+		if row[x] != c || row[x+1] != tail {
+			same = false
+			row[x], row[x+1] = c, tail
+		}
+	} else if row[x] != c {
+		same = false
+		row[x] = c
+	}
+	// a pending run always ends at the cursor: whatever moves the cursor
+	// (a control, a wrap, the fallback path) flushes the run first
+	if t.runN == 0 {
+		t.runY, t.runLo, t.runDlo, t.runDhi = t.y, x, 0, 0
+	}
+	t.runHi = x + w
+	t.runN++
+	if !same {
+		if t.runDhi == t.runDlo {
+			t.runDlo = x
+		}
+		t.runDhi = x + w
+	}
+	t.advance(w)
+	return true
+}
+
+// flushRun settles the run printRun has gathered: one selection touch over the
+// columns it wrote, the Version bump of each character, and one damage span for
+// the cells that changed. It is what a call to mark or rewrote per character
+// would have done, in the same state, because nothing else touches the screen
+// while a run is pending: feed, the end of a Write and every print that printRun
+// refuses settle it first.
+func (t *Term) flushRun() {
+	n := t.runN
+	if n == 0 {
+		return
+	}
+	t.runN = 0
+	t.selTouch(t.runY, t.runLo, t.runHi)
+	t.ver += uint64(n)
+	if t.runDhi == t.runDlo || t.full {
+		return
+	}
+	if t.ViewOffset() > 0 {
+		t.markAll()
+		return
+	}
+	s := &t.dirty[t.runY]
+	if s.hi == s.lo {
+		s.lo, s.hi = uint16(t.runDlo), uint16(t.runDhi)
+		return
+	}
+	s.lo, s.hi = min(s.lo, uint16(t.runDlo)), max(s.hi, uint16(t.runDhi))
+}
+
+// advance moves the cursor past a character w columns wide it has printed, and
+// arms the wrap when that was the last column.
+func (t *Term) advance(w int) {
 	t.work++
 	t.x += w
 	if t.x >= t.cols {
