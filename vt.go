@@ -1177,6 +1177,24 @@ func (t *Term) scrollUp(top, bot, n int) {
 	w := t.wraps()
 	// Move the row slices, not the cells: rotating rows top..bot left by n
 	// leaves the n scrolled-out rows at the bottom, to be blanked below.
+	// The blanked rows are damaged by what they showed before the scroll,
+	// exactly as filling them in place would (blanks over blanks is no
+	// damage), so that is judged before the rows move.
+	b := t.blank()
+	for y := bot - n + 1; y <= bot; y++ {
+		same := true
+		for _, c := range t.g[y] {
+			if c != b {
+				same = false
+				break
+			}
+		}
+		if same {
+			t.rewrote(y, 0, t.cols)
+		} else {
+			t.mark(y, 0, t.cols)
+		}
+	}
 	rows := t.g[top : bot+1]
 	slices.Reverse(rows[:n])
 	slices.Reverse(rows[n:])
@@ -1186,7 +1204,12 @@ func (t *Term) scrollUp(top, bot, n int) {
 	}
 	t.markRows(top, bot-n+1)
 	for y := bot - n + 1; y <= bot; y++ {
-		t.fill(y, 0, t.cols)
+		row := t.g[y]
+		for x := range row {
+			row[x] = b
+		}
+		w[y] = false
+		t.work += uint64(t.cols)
 	}
 	t.selKeep = false
 	t.work += uint64((bot - top + 1) * t.cols)
