@@ -147,6 +147,97 @@ tracked in go-widgets/toolkit.
   `GOOS=js GOARCH=wasm`, cross-vets the six 64-bit Linux architectures, and
   runs govulncheck.
 
+## Benchmark against Ghostty
+
+`bench/` is a separate module (so `vt` itself gains no dependency) holding
+`vtbench`, which compares vt and Ghostty's own `ghostty-bench +terminal-stream`
+on the same bytes, as child processes (`run` by wall clock, `count` by
+instructions retired), single core
+(`GOMAXPROCS=1` for vt), 120x80, scrollback off on both sides.
+
+```sh
+vtbench gen --size 33554432 --out ascii.vt -- ghostty-gen +ascii --line-min=40 --line-max=80
+vtbench run --ghostty-bench ghostty-bench --data ascii.vt --rounds 7
+```
+
+- Rounds are interleaved (order alternates), an empty-file baseline is
+  measured each round, min/median/max are reported, and a series is discarded
+  when the 1-minute load average exceeds `--max-load` (default 8), read before
+  and after.
+- `vtbench stream --dump` prints vt's screen; a test asserts it holds the
+  last input lines. `ghostty-bench` cannot dump, so contents are not compared
+  against Ghostty.
+- Differences: Ghostty's time includes process start and terminal init
+  (about 195 ms measured under load), full page and grapheme handling, and
+  its scrollback is counted in bytes; vt counts lines, tracks damage and
+  selection, and includes Go runtime start.
+- vt allocates nothing per fed byte (`mallocs` is printed by `stream`).
+
+### Instruction counts
+
+`vtbench count` runs each program under `/usr/bin/time -l` and reads
+"instructions retired", which does not depend on how busy the machine is.
+**These are instruction counts, not times, and not a speed**: equal counts can
+still take different times (cache misses, SIMD width). **Wall-clock time was
+not measured** (see the end of this section).
+
+Counts are in millions, net of each program's own empty-file run, median of 5
+runs (min-max spread under 0.5 %), 32 MiB inputs, 120x80, scrollback off,
+measured once on one machine (Apple silicon, macOS, Darwin 27.3.0, Go 1.27.5).
+
+| input | vt v0.6.0 | vt v0.6.1 | ghostty | vt/ghostty, v0.6.0 then v0.6.1 |
+|---|---|---|---|---|
+| ascii | 18803 | 3998 | 596 | 31.5, 6.7 |
+| utf8 | 14858 | 6943 | 1819 | 8.2, 3.8 |
+| sgr | 8771 | 4153 | 1603 | 5.5, 2.6 |
+
+The vt v0.6.1 column was taken on commit `80172f4`, whose source tree is
+identical to the v0.6.1 tag (same tree hash `8413b11`); v0.6.1 is v0.6.0 plus
+the scrollUp row rotation (go-widgets/vt#13). The ghostty figure is the one
+printed by each of the two `count` runs (596 and 598, 1819 and 1818, 1603 and
+1604), shown as the first.
+
+To reproduce:
+
+```sh
+# Ghostty 18a6362 (github.com/ghostty-org/ghostty), zig 0.17.1
+zig build -Doptimize=ReleaseFast -Demit-bench
+# -> zig-out/bin/ghostty-bench and zig-out/bin/ghostty-gen
+
+# the harness, built against the vt version to measure
+(cd bench && go build -o vtbench .)
+
+# generate the inputs (nothing is stored in git; --size is in bytes)
+vtbench gen --size 33554432 --out ascii.vt -- ghostty-gen +ascii --line-min=40 --line-max=80
+vtbench gen --size 33554432 --out utf8.vt  -- ghostty-gen +styled --seed=1 --weight-two=0.5 --weight-three=0.5 --weight-four=0.1 --grapheme-rate=0.02
+vtbench gen --size 33554432 --out sgr.vt   -- ghostty-gen +styled --seed=1 --style-rate=0.8 --sgr-attrs=3
+
+vtbench count --ghostty-bench ghostty-bench --data ascii.vt --data utf8.vt --data sgr.vt --runs 5
+```
+
+`count` takes the empty-file run of each program itself and prints min, median
+and max of each side and the net vt/ghostty ratio. To compare two vt versions,
+build `vtbench` once per version (the `bench` module requires the vt it is
+built with; a `go.work` file placing a checkout of the other version next to
+`bench/` does it) and give each build to `count` with `--self`.
+
+- The Ghostty build used a stub for the Metal shader library, because the Metal
+  toolchain is missing on the machine: `src/build/SharedDeps.zig` imported an
+  empty `stub.metallib` in place of the compiled one. The renderer is not used
+  by `terminal-stream`, so the stub does not change what is measured.
+- Screen contents: `vtbench stream --dump` printed byte-identical screens
+  for v0.6.0 and for the row rotation on all three inputs (and on ascii with
+  100 history lines). `ghostty-bench` cannot dump its screen, so the contents
+  vt and Ghostty end with are **not compared**: equality with Ghostty is
+  unverified, and the counts compare work done, not results.
+- Allocations: vt makes none per fed byte over the 32 MiB.
+- Bytes copied per scrolled line on 120x80: 151,680 before, none after (only
+  row headers are swapped, one blank row is cleared).
+
+Wall-clock ratios: **not measured**. The machine's load stayed far above 8
+(other jobs) for the whole session, so every wall-clock series would have
+been discarded. Run `vtbench run` on an idle machine to fill this in.
+
 ## Licence
 
 BSD 3-Clause, see [LICENSE](LICENSE).
