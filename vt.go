@@ -406,9 +406,13 @@ func (t *Term) rewrote(y, x0, x1 int) {
 	t.ver++
 }
 
-// markAll damages the whole screen. It touches a span per row, which Work counts.
+// markAll damages the whole screen. It touches a span per row, which Work counts,
+// unless the damage is Full already: every span then covers its whole row.
 func (t *Term) markAll() {
 	t.ver++
+	if t.full {
+		return
+	}
 	t.full = true
 	t.work += uint64(len(t.dirty))
 	for i := range t.dirty {
@@ -464,7 +468,7 @@ func (t *Term) Resize(cols, rows int) bool {
 			t.tabs[i] = i%8 == 0
 		}
 	}
-	t.dirty = make([]span, rows)
+	t.dirty, t.full = make([]span, rows), false // the new spans are empty: markAll below must fill them
 	t.top, t.bot = 0, rows-1
 	t.x, t.y = min(t.x, cols-1), min(t.y, rows-1)
 	if t.useAlt {
