@@ -406,15 +406,16 @@ func (t *Term) rewrote(y, x0, x1 int) {
 	t.ver++
 }
 
-// markAll damages the whole screen. It touches a span per row, which Work counts,
-// unless the damage is Full already: every span then covers its whole row.
+// markAll damages the whole screen. It touches a span per row, unless the damage
+// is Full already: every span then covers its whole row. Work counts the spans
+// in both cases: for a stream of resets (RIS) it is the only cost Work reports.
 func (t *Term) markAll() {
 	t.ver++
+	t.work += uint64(len(t.dirty))
 	if t.full {
 		return
 	}
 	t.full = true
-	t.work += uint64(len(t.dirty))
 	for i := range t.dirty {
 		t.dirty[i] = span{0, uint16(t.cols)}
 	}

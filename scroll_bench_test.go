@@ -5,8 +5,10 @@ import (
 	"testing"
 )
 
-// benchScroll scrolls the region set by margins 100 times per operation, with
-// the view back lines in history, the damage cleared before each operation.
+// benchScroll scrolls the region set by margins 100 times per operation, the
+// damage cleared before each operation. Each scroll also moves the cursor and
+// prints one character. The view starts back lines in history; a view in history
+// moves further back with each line pushed, up to the history's limit.
 func benchScroll(b *testing.B, margins, bottom string, back int) {
 	tm := New(80, 24)
 	tm.WriteString(strings.Repeat("line of text\r\n", 200))
