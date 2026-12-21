@@ -108,14 +108,10 @@ func dump(t *vt.Term) string {
 		var line []rune
 		for x := 0; x < t.Cols(); x++ {
 			c := t.Cell(y, x)
-			if c.Wide == 2 {
+			if c.Wide == 2 { // a wide tail holds no rune; every other blank is ' '
 				continue
 			}
-			r := c.R
-			if r == 0 {
-				r = ' '
-			}
-			line = append(line, r)
+			line = append(line, c.R)
 		}
 		sb.WriteString(strings.TrimRight(string(line), " "))
 		sb.WriteByte('\n')
