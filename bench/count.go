@@ -94,7 +94,7 @@ func countCompare(out io.Writer, c countCfg) error {
 		v := spread3(got[[2]int{i + 1, 0}])
 		g := spread3(got[[2]int{i + 1, 1}])
 		nv, ng := int64(v[1])-baseVT, int64(g[1])-baseGH
-		fmt.Fprintf(out, "%-14s %26s %26s %12.1f %12.1f %9.2f\n", shortName(file), m(v), m(g), float64(nv)/1e6, float64(ng)/1e6, float64(nv)/float64(ng))
+		fmt.Fprintf(out, "%-14s %26s %26s %12.1f %12.1f %s\n", shortName(file), m(v), m(g), float64(nv)/1e6, float64(ng)/1e6, ratio(float64(nv), float64(ng), 9))
 	}
 	return nil
 }

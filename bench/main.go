@@ -458,9 +458,9 @@ func compare(out io.Writer, c cfg) error {
 		}
 		v := summarize(times[[2]int{i + 1, 0}])
 		g := summarize(times[[2]int{i + 1, 1}])
-		raw := float64(v.Median) / float64(g.Median)
-		net := float64(v.Median-baseVT) / float64(g.Median-baseGH)
-		fmt.Fprintf(out, "%-28s %10.1f  %-26s  %-26s %7.2f %9.2f\n", shortName(file), float64(st.Size())/(1<<20), spread(v), spread(g), raw, net)
+		raw := ratio(float64(v.Median), float64(g.Median), 7)
+		net := ratio(float64(v.Median-baseVT), float64(g.Median-baseGH), 9)
+		fmt.Fprintf(out, "%-28s %10.1f  %-26s  %-26s %s %s\n", shortName(file), float64(st.Size())/(1<<20), spread(v), spread(g), raw, net)
 	}
 	return nil
 }

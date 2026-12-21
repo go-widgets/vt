@@ -168,10 +168,14 @@ vtbench run --ghostty-bench ghostty-bench --data ascii.vt --rounds 7
   last input lines. `ghostty-bench` cannot dump, so contents are not compared
   against Ghostty.
 - Differences: Ghostty's time includes process start and terminal init
-  (about 195 ms measured under load), full page and grapheme handling, and
-  its scrollback is counted in bytes; vt counts lines, tracks damage and
-  selection, and includes Go runtime start.
-- vt allocates nothing per fed byte (`mallocs` is printed by `stream`).
+  (not measured on its own: the empty-file baseline that `run` subtracts
+  carries it), full page and grapheme handling, and its scrollback is counted
+  in bytes; vt counts lines, tracks damage and selection, and includes Go
+  runtime start.
+- vt allocates nothing per fed byte once the screen exists:
+  `TestWriteStreamAllocs` asserts it on ASCII, multi-byte UTF-8 with a
+  combining mark, and SGR input while scrolling, with scrollback off;
+  `stream` prints the `mallocs` of a whole run.
 
 ### Instruction counts
 
@@ -233,7 +237,7 @@ built with; a `go.work` file placing a checkout of the other version next to
   100 history lines), and for v0.6.1 and v0.6.2 on the same four runs. `ghostty-bench` cannot dump its screen, so the contents
   vt and Ghostty end with are **not compared**: equality with Ghostty is
   unverified, and the counts compare work done, not results.
-- Allocations: vt makes none per fed byte over the 32 MiB.
+- Allocations: vt makes none per fed byte (`TestWriteStreamAllocs`).
 - Bytes copied per scrolled line on 120x80: 151,680 before, none after (only
   row headers are swapped, one blank row is cleared).
 
