@@ -1,0 +1,58 @@
+package main
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/go-widgets/vt"
+)
+
+// main exits 1 when the command fails, and does not exit when it succeeds.
+func TestMainExitStatus(t *testing.T) {
+	oldArgs, oldExit := os.Args, osExit
+	t.Cleanup(func() { os.Args, osExit = oldArgs, oldExit })
+	for _, tc := range []struct {
+		args []string
+		want int // -1: osExit not called
+	}{
+		{[]string{"vtbench", "--no-such-flag"}, 1},
+		{[]string{"vtbench", "--help"}, -1},
+	} {
+		got := -1
+		osExit = func(code int) { got = code }
+		os.Args = tc.args
+		main()
+		if got != tc.want {
+			t.Errorf("%v: exit %d, want %d", tc.args[1:], got, tc.want)
+		}
+	}
+}
+
+// A wide character takes two cells; the second is a continuation that dump
+// must skip, or the text gains a blank after every wide character.
+func TestDumpSkipsWideContinuations(t *testing.T) {
+	term := vt.New(6, 2)
+	term.Write([]byte("漢x"))
+	if got, want := dump(term), "漢x\n\n"; got != want {
+		t.Errorf("dump = %q, want %q", got, want)
+	}
+}
+
+// run, end to end through cobra, with fakes on both sides: the table names
+// each input and the buffered output is flushed.
+func TestRunCmdEndToEnd(t *testing.T) {
+	stubLoad(t, func() (float64, error) { return 1, nil })
+	path, _ := writeInput(t, "plain.vt", 5)
+	t.Setenv("VTBENCH_LOG", path+".log")
+	exe := fake(t, "log")
+	out, err := exec2("run", "--ghostty-bench", exe, "--self", exe, "--data", path, "--rounds", "1", "--max-load", "1e9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"load before:", "load after:", "baseline (empty file) median:", shortName(path)} {
+		if !strings.Contains(out, want) {
+			t.Errorf("run output lacks %q:\n%s", want, out)
+		}
+	}
+}
