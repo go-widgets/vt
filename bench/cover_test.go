@@ -39,6 +39,17 @@ func TestDumpSkipsWideContinuations(t *testing.T) {
 	}
 }
 
+// No Term path stores a NUL rune today, so the cell is built by hand: dump
+// must write it as a blank, as vt's own Text does, not as a NUL byte.
+func TestCellRuneWritesNULAsBlank(t *testing.T) {
+	if got := cellRune(vt.Cell{}); got != ' ' {
+		t.Errorf("cellRune(zero Cell) = %q, want ' '", got)
+	}
+	if got := cellRune(vt.Cell{R: 'x'}); got != 'x' {
+		t.Errorf("cellRune('x') = %q, want 'x'", got)
+	}
+}
+
 // run, end to end through cobra, with fakes on both sides: the table names
 // each input and the buffered output is flushed.
 func TestRunCmdEndToEnd(t *testing.T) {
