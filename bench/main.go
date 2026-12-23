@@ -108,15 +108,25 @@ func dump(t *vt.Term) string {
 		var line []rune
 		for x := 0; x < t.Cols(); x++ {
 			c := t.Cell(y, x)
-			if c.Wide == 2 { // a wide tail holds no rune; every other blank is ' '
+			if c.Wide == 2 { // a wide tail holds no rune
 				continue
 			}
-			line = append(line, c.R)
+			line = append(line, cellRune(c))
 		}
 		sb.WriteString(strings.TrimRight(string(line), " "))
 		sb.WriteByte('\n')
 	}
 	return sb.String()
+}
+
+// cellRune is the rune dump writes for a cell. vt counts a NUL rune as a blank
+// (blankCell in vt.go, Text in text.go), so dump writes a space for it too,
+// never a NUL byte that a later TrimRight would keep.
+func cellRune(c vt.Cell) rune {
+	if c.R == 0 {
+		return ' '
+	}
+	return c.R
 }
 
 func streamCmd() *cobra.Command {
