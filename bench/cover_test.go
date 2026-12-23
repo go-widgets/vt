@@ -39,6 +39,19 @@ func TestDumpSkipsWideContinuations(t *testing.T) {
 	}
 }
 
+// dump is a debugging view of the grid: concealed text (SGR 8) keeps its
+// runes there, unlike vt's Text, which blanks them for a user's selection.
+func TestDumpShowsConcealedText(t *testing.T) {
+	term := vt.New(8, 1)
+	term.Write([]byte("a\x1b[8mbc\x1b[28md"))
+	if got, want := dump(term), "abcd\n"; got != want {
+		t.Errorf("dump = %q, want %q", got, want)
+	}
+	if got, want := term.Text(vt.Pos{}, vt.Pos{Line: 0, Col: 7}), "a  d"; got != want {
+		t.Errorf("Text = %q, want %q: the test no longer contrasts dump with Text", got, want)
+	}
+}
+
 // No Term path stores a NUL rune today, so the cell is built by hand: dump
 // must write it as a blank, as vt's own Text does, not as a NUL byte.
 func TestCellRuneWritesNULAsBlank(t *testing.T) {

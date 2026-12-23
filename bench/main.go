@@ -102,6 +102,11 @@ func streamFile(path string, cols, rows, scrollback int) (*vt.Term, streamStats,
 }
 
 // dump is the screen as text: one line per row, trailing blanks trimmed.
+//
+// It shows what the grid STORES, for debugging, not what a user sees: a
+// concealed cell (SGR 8, Hidden) keeps its rune here, where vt's Text copies
+// it as a blank. Attributes cost nothing to ignore, so this is also the
+// cheapest dump.
 func dump(t *vt.Term) string {
 	var sb strings.Builder
 	for y := 0; y < t.Rows(); y++ {
