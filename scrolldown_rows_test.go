@@ -250,7 +250,7 @@ func TestScrollAllocatesNothing(t *testing.T) {
 // TestBlankRow fills rows of every length up to a few doublings.
 func TestBlankRow(t *testing.T) {
 	b := Cell{R: ' ', BG: 7}
-	for n := 0; n <= 70; n++ {
+	for n := 1; n <= 70; n++ { // length 0: TestBlankRowEmpty
 		row := make([]Cell, n)
 		for i := range row {
 			row[i] = Cell{R: 'x', FG: Color(i)}
