@@ -143,9 +143,9 @@ tracked in go-widgets/toolkit.
   lowered); its corpus is committed in `testdata/fuzz/FuzzText`, and
   `FuzzWrite` runs the same check after every stream.
 - `TestBombStaysBounded` asserts a scroll bomb is refused within its bounds.
-- CI runs on Linux (amd64 and arm64), macOS, Windows, 32-bit Linux and
+- CI runs on Linux (amd64 and arm64), Windows, 32-bit Linux and
   `GOOS=js GOARCH=wasm`, cross-vets the six 64-bit Linux architectures, and
-  runs govulncheck.
+  runs govulncheck. It has no macOS lane: vt has no darwin-specific code.
 
 ## Benchmark against Ghostty
 

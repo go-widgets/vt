@@ -9,11 +9,15 @@ permissions:
   contents: read
 
 jobs:
+  # No macOS lane: vt is portable Go with no darwin-specific file, build
+  # constraint or cgo, so a macOS run proves nothing the Linux and Windows
+  # lanes do not, and macOS runners are scarce (jobs left "not acquired").
+  # Add it back with the first darwin-specific code.
   native:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -97,13 +101,13 @@ jobs:
   # bench/ is a separate module: `./...` from the root never enters a nested
   # go.mod, so every job above skips it. Its tests run real child processes
   # (/usr/bin/yes, true, false) in place of ghostty-bench, hence unix only.
+  # Linux only: it has no darwin-specific build code. `vtbench count` needs
+  # macOS at run time (it reads "instructions retired" from `/usr/bin/time
+  # -l`), but its tests replace time(1) with a fake, so a macOS lane would
+  # run the same code paths as this one.
   bench:
-    name: bench module (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    name: bench module
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: bench
