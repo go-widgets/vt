@@ -98,9 +98,21 @@ func TestCellWidthMatchesWidth(t *testing.T) {
 			t.Fatalf("cellWidth(%U) = %d, Width = %d", r, got, want)
 		}
 	}
-	for _, r := range []rune{-1, math.MinInt32, utf8.MaxRune + 1, math.MaxInt32} {
-		if got, want := cellWidth(r), Width(r); got != want {
-			t.Fatalf("cellWidth(%d) = %d, Width = %d", r, got, want)
+	// outside the table the guard answers with Width; without it the lookup
+	// reads out of range, which this reports as a wrong answer, not a crash
+	for _, r := range []rune{-1, math.MinInt32, utf8.MaxRune + 1, 0x110100, math.MaxInt32} {
+		if got, ok := cellWidthOrPanic(r); !ok || got != Width(r) {
+			t.Errorf("cellWidth(%d) = %d (answered: %v), Width = %d", r, got, ok, Width(r))
 		}
 	}
+}
+
+// cellWidthOrPanic calls cellWidth and reports whether it returned.
+func cellWidthOrPanic(r rune) (w int, ok bool) {
+	defer func() {
+		if recover() != nil {
+			w, ok = -2, false
+		}
+	}()
+	return cellWidth(r), true
 }
