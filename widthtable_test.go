@@ -85,6 +85,9 @@ func TestWidthTableIsGenerated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A Windows checkout with core.autocrlf (GitHub's runners) turns the
+	// committed LF into CRLF; the table is the same.
+	got = bytes.ReplaceAll(got, []byte("\r\n"), []byte("\n"))
 	if !bytes.Equal(got, src) {
 		t.Fatal("widthtable.go is not what Width defines: go test -run TestWidthTableIsGenerated -update-width")
 	}
