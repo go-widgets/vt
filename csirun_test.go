@@ -118,6 +118,30 @@ func TestWriteCSIMatchesWriteString(t *testing.T) {
 	}
 }
 
+// TestWriteCSIReplyWritesBack has the reply handler write back into the
+// terminal while csi runs, as a program echoing its answers would: the byte
+// parser is still in stCSI then, so the digit written back extends the
+// sequence instead of being printed. csiRun must show the handler that same
+// state.
+func TestWriteCSIReplyWritesBack(t *testing.T) {
+	for _, in := range []string{"ab\x1b[6ncd", "\x1b[c", "x\x1b[5n\x1b[?6n"} {
+		a, s := New(20, 5), New(20, 5)
+		a.SetReply(func([]byte) { a.Write([]byte("7")) })
+		s.SetReply(func([]byte) { s.WriteString("7") })
+		a.Write([]byte(in))
+		s.WriteString(in)
+		if a.csiTaken == 0 {
+			t.Fatalf("%q: csiRun never ran", in)
+		}
+		if d := stateOf(a).differs(stateOf(s)); d != "[]" {
+			t.Errorf("%q: Write and WriteString differ in %s", in, d)
+		}
+		if pa, ps := parserState(a), parserState(s); pa != ps {
+			t.Errorf("%q: parser state\nWrite       %s\nWriteString %s", in, pa, ps)
+		}
+	}
+}
+
 // TestWriteCSITakesWholeSequences checks which sequences csiRun runs and which
 // it leaves to the byte parser.
 func TestWriteCSITakesWholeSequences(t *testing.T) {
