@@ -498,13 +498,27 @@ func (t *Term) feedAll(p []byte) {
 	for i := 0; i < len(p); {
 		b := p[i]
 		i++
-		if t.st == stGround && t.utfNeed == 0 && b >= 0x20 && b < 0x7f {
-			if n := t.asciiRun(p[i-1:]); n > 0 {
-				i += n - 1
+		if t.st == stGround && t.utfNeed == 0 {
+			if b >= 0x20 && b < 0x7f {
+				if n := t.asciiRun(p[i-1:]); n > 0 {
+					i += n - 1
+					continue
+				}
+				t.print(rune(b))
 				continue
 			}
-			t.print(rune(b))
-			continue
+			// a whole, well-formed UTF-8 sequence is printed at once, without
+			// the byte-at-a-time decoder: it accepts exactly the sequences
+			// that decoder does (Unicode table 3-7), and a print leaves the
+			// pending run open; anything else (an ill-formed or cut sequence)
+			// goes to feed, which settles it as before
+			if b >= 0xc2 {
+				if r, n := utf8.DecodeRune(p[i-1:]); n > 1 {
+					i += n - 1
+					t.printUnicode(r)
+					continue
+				}
+			}
 		}
 		t.feed(b)
 	}
@@ -1377,7 +1391,7 @@ func (t *Term) printUnicode(r rune) {
 	}
 	w := 1
 	if r < 0x20 || r >= 0x7f { // the printable ASCII range is certainly one column
-		w = Width(r)
+		w = cellWidth(r)
 	}
 	if w == 0 {
 		return
@@ -1686,6 +1700,16 @@ func Width(r rune) int {
 		return 2
 	}
 	return 1
+}
+
+// cellWidth is Width, looked up in the table generated from it
+// (widthtable.go), for every rune.
+func cellWidth(r rune) int {
+	if uint32(r) > utf8.MaxRune {
+		return Width(r)
+	}
+	i := int(widthBlock[r>>8])<<6 | int(r&0xff)>>2
+	return int(widthBits[i]>>(uint(r&3)*2)) & 3
 }
 
 // Run is a stretch of a row in one style.
