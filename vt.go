@@ -31,6 +31,7 @@
 package vt
 
 import (
+	"bytes"
 	"unicode"
 	"unicode/utf8"
 )
@@ -174,6 +175,8 @@ type Term struct {
 	// between the run path and the byte-by-byte one, which settle the same
 	// cells, so a test can tell that feedAll sent printable ASCII to it.
 	asciiTaken uint64
+	// csiTaken counts the sequences csiRun ran, for the same reason.
+	csiTaken uint64
 
 	modes Mode
 	reply func([]byte)
@@ -519,11 +522,74 @@ func (t *Term) feedAll(p []byte) {
 					continue
 				}
 			}
+			// a whole CSI sequence is parsed and run at once (csiRun); one it
+			// cannot take is read a byte at a time from this ESC, as before
+			if b == 0x1b {
+				if n := t.csiRun(p[i-1:]); n > 0 {
+					i += n - 1
+					continue
+				}
+			}
 		}
 		t.feed(b)
 	}
 	t.flushRun()
 }
+
+// csiRun parses and runs the CSI sequence at the start of p (ESC [ ... final)
+// when p holds all of it and it holds nothing but an optional leading private
+// marker, digits and separators; it returns its length. It returns 0, having
+// run nothing, when p ends first or the sequence holds any other byte (an
+// intermediate, a control, DEL, a second marker, a byte above 0x7e): the
+// byte-at-a-time parser then reads it from the ESC, as before. On success it
+// leaves what that parser leaves after the same bytes, settling the run where
+// feed(ESC) would. What it writes into params and seps before giving up is
+// never read: ESC [ starts over at nparams 0, and a parameter is zeroed
+// before its first digit.
+func (t *Term) csiRun(p []byte) int {
+	if !bytes.HasPrefix(p, csiIntro) {
+		return 0
+	}
+	var priv byte
+	n, have := 0, false
+	for i := 2; i < len(p); i++ {
+		b := p[i]
+		switch {
+		case b >= 0x3c && b <= 0x3f && i == 2:
+			priv = b
+		case b >= '0' && b <= '9':
+			if n == 0 {
+				t.params[0], t.seps[0], n = 0, 0, 1
+			}
+			have = true
+			// a parameter never exceeds 65535, so v*10 cannot overflow
+			t.params[n-1] = min(t.params[n-1]*10+int(b-'0'), 65535)
+		case b == ';' || b == ':':
+			if n == 0 {
+				t.params[0], t.seps[0], n = 0, 0, 1
+			}
+			if n < maxParams {
+				t.params[n], t.seps[n] = 0, b
+				n++
+			}
+			have = true
+		case b >= 0x40 && b <= 0x7e:
+			t.flushRun()
+			t.st = stCSI // what a reply handler writing back would see
+			t.priv, t.inter, t.nparams, t.haveNum = priv, 0, n, have
+			t.csi(b)
+			t.st = stGround
+			t.csiTaken++
+			return i + 1
+		default:
+			return 0
+		}
+	}
+	return 0
+}
+
+// csiIntro is what starts a CSI sequence: ESC [.
+var csiIntro = []byte{0x1b, '['}
 
 // asciiRun prints the leading printable ASCII bytes of p that fit on the
 // current row, straight into the pending run, and returns how many it took
@@ -587,6 +653,8 @@ func (t *Term) WriteString(s string) {
 	}
 }
 
+// feedString stays a byte at a time, without the whole-sequence paths of
+// feedAll: the tests use it as their oracle.
 func (t *Term) feedString(s string) {
 	for i := 0; i < len(s); i++ {
 		b := s[i]
