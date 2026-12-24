@@ -100,8 +100,11 @@ jobs:
 
   # bench/ is a separate module: `./...` from the root never enters a nested
   # go.mod, so every job above skips it. Its tests run real child processes
-  # (/usr/bin/yes, true, false) in place of ghostty-bench, hence unix only;
-  # like the root module it has no darwin-specific code, so Linux only.
+  # (/usr/bin/yes, true, false) in place of ghostty-bench, hence unix only.
+  # Linux only: it has no darwin-specific build code. `vtbench count` needs
+  # macOS at run time (it reads "instructions retired" from `/usr/bin/time
+  # -l`), but its tests replace time(1) with a fake, so a macOS lane would
+  # run the same code paths as this one.
   bench:
     name: bench module
     runs-on: ubuntu-latest
