@@ -198,11 +198,11 @@ v0.6.4 run, 667.5 to 673.4; every vt series under 0.58 %), 32 MiB inputs,
 120x80, scrollback off,
 measured once on one machine (Apple silicon, macOS, Darwin 27.3.0, Go 1.27.5).
 
-| input | vt v0.6.0 | vt v0.6.1 | vt v0.6.2 | vt v0.6.3 | vt v0.6.4 | ghostty | vt/ghostty, v0.6.0, v0.6.1, v0.6.2, v0.6.3 then v0.6.4 |
-|---|---|---|---|---|---|---|---|
-| ascii | 18803 | 3998 | 3517 | 1809 | 1819 | 596 | 31.5, 6.7, 5.9, 3.0, 3.1 |
-| utf8 | 14858 | 6943 | 6679 | 5853 | 3504 | 1819 | 8.2, 3.8, 3.7, 3.2, 1.9 |
-| sgr | 8771 | 4153 | 4003 | 3471 | 3487 | 1603 | 5.5, 2.6, 2.5, 2.2, 2.2 |
+| input | vt v0.6.0 | vt v0.6.1 | vt v0.6.2 | vt v0.6.3 | vt v0.6.4 | vt v0.6.5 | ghostty | vt/ghostty, v0.6.0, v0.6.1, v0.6.2, v0.6.3, v0.6.4 then v0.6.5 |
+|---|---|---|---|---|---|---|---|---|
+| ascii | 18803 | 3998 | 3517 | 1809 | 1819 | 1817 | 596 | 31.5, 6.7, 5.9, 3.0, 3.1, 3.0 |
+| utf8 | 14858 | 6943 | 6679 | 5853 | 3504 | 3517 | 1819 | 8.2, 3.8, 3.7, 3.2, 1.9, 1.9 |
+| sgr | 8771 | 4153 | 4003 | 3471 | 3487 | 1789 | 1603 | 5.5, 2.6, 2.5, 2.2, 2.2, 1.1 |
 
 The vt v0.6.2 column is the v0.6.2 tag (`5985384`), measured last. The vt
 v0.6.1 column was taken on commit `80172f4`, whose source tree is identical to
@@ -219,7 +219,13 @@ v0.6.4, after a fresh run of v0.6.3 that printed 1809, 5856 and 3474: `Write`
 prints a whole well-formed UTF-8 sequence at once instead of decoding it a
 byte at a time, and looks the width of a character up in a table generated
 from `Width` (and checked against it for every rune by the tests) instead of
-searching its ranges; ascii and sgr moved by under 0.6 %. The ghostty figure is the
+searching its ranges; ascii and sgr moved by under 0.6 %. The vt v0.6.5 column
+was measured on the head of the pull request released as v0.6.5, after a fresh
+run of v0.6.4 that printed 1814, 3497 and 3479 (Ghostty 597, 1818 and 1603 in
+the same run): `Write` parses and runs a whole CSI sequence (an optional
+private marker, digits, `;` and `:`, the final byte) at once instead of a byte
+at a time, falling back to the byte path for anything else; ascii and utf8
+moved by under 0.6 % against that fresh run. The ghostty figure is the
 one printed by the earlier `count` runs (596 and 598, 1819 and 1818, 1603 and
 1604), shown as the first; the v0.6.2 run, with the same `ghostty-bench` binary
 and the same inputs, printed 596, 1818 and 1602, within 0.2 % of those; the first figures are kept.
