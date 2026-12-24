@@ -264,3 +264,29 @@ func TestBlankRow(t *testing.T) {
 		t.Fatal("rowIs ignores a differing cell")
 	}
 }
+
+// TestBlankRowEmpty asserts both sides of blankRow's empty-row guard: an
+// empty row (nil, or a zero-length view of a live array) is left alone and
+// does not panic, and the array behind a zero-length view is not written.
+func TestBlankRowEmpty(t *testing.T) {
+	b := Cell{R: ' ', BG: 7}
+	backing := []Cell{{R: 'x'}, {R: 'y'}}
+	for _, row := range [][]Cell{nil, {}, backing[:0], backing[1:1]} {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Fatalf("blankRow on a row of length 0 (cap %d) panicked: %v", cap(row), r)
+				}
+			}()
+			blankRow(row, b)
+		}()
+	}
+	if backing[0].R != 'x' || backing[1].R != 'y' {
+		t.Fatalf("blankRow of a zero-length view wrote its array: %v", backing)
+	}
+	one := []Cell{{R: 'x'}}
+	blankRow(one, b)
+	if one[0] != b {
+		t.Fatalf("blankRow of one cell: %v, want %v", one[0], b)
+	}
+}
