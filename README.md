@@ -173,8 +173,10 @@ vtbench run --ghostty-bench ghostty-bench --data ascii.vt --rounds 7
   vt counts lines, tracks damage and selection, and includes Go runtime start.
 - Combining marks: `ghostty-bench` runs with `--grapheme-width=legacy` by
   default (mode 2027 off, `src/benchmark/TerminalStream.zig:44`), where
-  Ghostty still attaches every zero-width character to the cell before it
-  (`Terminal.zig`, `appendGrapheme`). vt drops them. `utf8.vt` holds such
+  Ghostty still attaches a zero-width character that follows a printed one
+  to the cell before it (`Terminal.zig`, `appendGrapheme`; it ignores one at
+  column 0 or after an empty cell, and VS15/VS16 after a non-emoji). vt drops
+  them all. `utf8.vt` holds such
   marks (`--grapheme-rate=0.02`), so on that input vt does less work than
   Ghostty, and the utf8 ratio favours vt.
 - vt allocates nothing per fed byte once the screen exists:
@@ -218,9 +220,11 @@ To reproduce:
 zig build -Doptimize=ReleaseFast -Demit-bench
 # -> zig-out/bin/ghostty-bench and zig-out/bin/ghostty-gen
 
-# the harness, built against the vt version to measure, into a directory on
-# PATH (not inside the clone, which would leave an untracked binary)
-(cd bench && go build -o "$(go env GOPATH)/bin/vtbench" .)
+# the harness, built against the vt version to measure, outside the clone
+# (inside it, it would leave an untracked binary); the commands below assume
+# vtbench, ghostty-bench and ghostty-gen are on PATH (add zig-out/bin and the
+# directory you build into, or call them by full path)
+mkdir -p "$HOME/bin" && (cd bench && go build -o "$HOME/bin/vtbench" .)
 
 # generate the inputs (nothing is stored in git; --size is in bytes)
 # ghostty-gen +ascii has no --seed option and seeds from the clock
