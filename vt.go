@@ -31,7 +31,6 @@
 package vt
 
 import (
-	"slices"
 	"unicode"
 	"unicode/utf8"
 )
@@ -181,6 +180,12 @@ type Term struct {
 
 	sel     selState
 	selKeep bool // a scroll that keeps every line: its row copies change no text
+
+	// scratch of scrollUp and scrollDown, kept to move rows without allocating:
+	// the row slices set aside while the others shift, and which of the rows a
+	// scroll down blanks held blanks already
+	rowTmp  [][]Cell
+	sameTmp []bool
 
 	// the run of characters printRun has printed and flushRun has not yet settled
 	runN                               int // characters in it; 0 = none
@@ -1185,34 +1190,26 @@ func (t *Term) scrollUp(top, bot, n int) {
 	// The blanked rows are damaged by what they showed before the scroll,
 	// exactly as filling them in place would (blanks over blanks is no
 	// damage), so that is judged before the rows move.
+	// Under Full damage mark and rewrote do the same (mark returns before its
+	// span), so the rows are compared only when the damage is not Full: a
+	// scroll of the whole screen, the common case, made it Full above.
 	b := t.blank()
 	for y := bot - n + 1; y <= bot; y++ {
-		same := true
-		for _, c := range t.g[y] {
-			if c != b {
-				same = false
-				break
-			}
-		}
-		if same {
+		if t.full || rowIs(t.g[y], b) {
 			t.rewrote(y, 0, t.cols)
 		} else {
 			t.mark(y, 0, t.cols)
 		}
 	}
 	rows := t.g[top : bot+1]
-	slices.Reverse(rows[:n])
-	slices.Reverse(rows[n:])
-	slices.Reverse(rows)
-	for y := top; y <= bot-n; y++ {
-		w[y] = w[y+n]
-	}
+	t.rowTmp = append(t.rowTmp[:0], rows[:n]...)
+	copy(rows, rows[n:])
+	copy(rows[len(rows)-n:], t.rowTmp)
+	clear(t.rowTmp)
+	copy(w[top:bot-n+1], w[top+n:bot+1])
 	t.markRows(top, bot-n+1)
 	for y := bot - n + 1; y <= bot; y++ {
-		row := t.g[y]
-		for x := range row {
-			row[x] = b
-		}
+		blankRow(t.g[y], b)
 		w[y] = false
 		t.work += uint64(t.cols)
 	}
@@ -1220,19 +1217,61 @@ func (t *Term) scrollUp(top, bot, n int) {
 	t.work += uint64((bot - top + 1) * t.cols)
 }
 
+// scrollDown moves the row slices too, rotating rows top..bot right by n. The
+// n rows it blanks at the top are damaged by what they showed before the
+// scroll, as fill(y, 0, cols) on them would judge it: that is read before the
+// rows move, and recorded in the order fill recorded it, after markRows.
 func (t *Term) scrollDown(top, bot, n int) {
 	n = min(n, bot-top+1)
 	t.scrolled(top, bot)
 	w := t.wraps()
-	for y := bot; y >= top+n; y-- {
-		copy(t.g[y], t.g[y-n])
-		w[y] = w[y-n]
+	b := t.blank()
+	rows := t.g[top : bot+1]
+	same := t.sameTmp[:0]
+	for _, row := range rows[:n] {
+		same = append(same, t.full || rowIs(row, b))
 	}
+	t.sameTmp = same
+	t.rowTmp = append(t.rowTmp[:0], rows[len(rows)-n:]...)
+	copy(rows[n:], rows[:len(rows)-n])
+	copy(rows, t.rowTmp)
+	clear(t.rowTmp)
+	copy(w[top+n:bot+1], w[top:bot-n+1])
 	t.markRows(top+n, bot+1)
-	for y := top; y < top+n; y++ {
-		t.fill(y, 0, t.cols)
+	for i, s := range same {
+		y := top + i
+		blankRow(t.g[y], b)
+		w[y] = false // what the row continued into is gone
+		if s {
+			t.rewrote(y, 0, t.cols) // blanks over blanks: no damage
+		} else {
+			t.mark(y, 0, t.cols)
+		}
+		t.work += uint64(t.cols)
 	}
 	t.work += uint64((bot - top + 1) * t.cols)
+}
+
+// rowIs reports whether every cell of row is c.
+func rowIs(row []Cell, c Cell) bool {
+	for _, x := range row {
+		if x != c {
+			return false
+		}
+	}
+	return true
+}
+
+// blankRow sets every cell of row to b, by doubling copies (a memmove each)
+// rather than a store per cell.
+func blankRow(row []Cell, b Cell) {
+	if len(row) == 0 {
+		return
+	}
+	row[0] = b
+	for i := 1; i < len(row); i *= 2 {
+		copy(row[i:], row[:i])
+	}
 }
 
 func (t *Term) insertLines(n int) {
