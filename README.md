@@ -198,17 +198,22 @@ v0.6.0 run, 663.7 to 668.7; every other series under 0.52 %), 32 MiB inputs,
 120x80, scrollback off,
 measured once on one machine (Apple silicon, macOS, Darwin 27.3.0, Go 1.27.5).
 
-| input | vt v0.6.0 | vt v0.6.1 | vt v0.6.2 | ghostty | vt/ghostty, v0.6.0, v0.6.1 then v0.6.2 |
-|---|---|---|---|---|---|
-| ascii | 18803 | 3998 | 3517 | 596 | 31.5, 6.7, 5.9 |
-| utf8 | 14858 | 6943 | 6679 | 1819 | 8.2, 3.8, 3.7 |
-| sgr | 8771 | 4153 | 4003 | 1603 | 5.5, 2.6, 2.5 |
+| input | vt v0.6.0 | vt v0.6.1 | vt v0.6.2 | vt v0.6.3 | ghostty | vt/ghostty, v0.6.0, v0.6.1, v0.6.2 then v0.6.3 |
+|---|---|---|---|---|---|---|
+| ascii | 18803 | 3998 | 3517 | 1809 | 596 | 31.5, 6.7, 5.9, 3.0 |
+| utf8 | 14858 | 6943 | 6679 | 5853 | 1819 | 8.2, 3.8, 3.7, 3.2 |
+| sgr | 8771 | 4153 | 4003 | 3471 | 1603 | 5.5, 2.6, 2.5, 2.2 |
 
 The vt v0.6.2 column is the v0.6.2 tag (`5985384`), measured last. The vt
 v0.6.1 column was taken on commit `80172f4`, whose source tree is identical to
 the v0.6.1 tag (same tree hash `8413b11`); v0.6.1 is v0.6.0 plus the scrollUp
 row rotation (go-widgets/vt#13), and v0.6.2 skips rewriting the damage spans
-while the damage is already Full (go-widgets/vt#14). The ghostty figure is the
+while the damage is already Full (go-widgets/vt#14). The vt v0.6.3 column was
+measured on the head of the pull request released as v0.6.3, interleaved with a
+fresh run of v0.6.2 that printed 3517, 6679 and 4003 again: scrolling no longer
+compares the rows leaving the screen while the damage is Full, moves the row
+flags in one block, blanks rows by doubling copies, rotates rows in scrollDown
+as scrollUp does, and returns at once from the scrollback when it is off. The ghostty figure is the
 one printed by the earlier `count` runs (596 and 598, 1819 and 1818, 1603 and
 1604), shown as the first; the v0.6.2 run, with the same `ghostty-bench` binary
 and the same inputs, printed 596, 1818 and 1602, within 0.2 % of those; the first figures are kept.

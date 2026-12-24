@@ -57,7 +57,13 @@ func (s *scrollback) drop() []Cell {
 
 func (s *scrollback) push(row []Cell, wrapped bool) {
 	if s.limit == 0 {
-		s.evicted++ // no history to take it: the line leaves the numbering at once
+		// no history to take it: the line leaves the numbering at once, before
+		// its trailing blanks are measured for a copy that is never made
+		s.evicted++
+		for s.n > 0 {
+			s.drop()
+		}
+		return
 	}
 	end := len(row)
 	if !wrapped {
@@ -70,9 +76,6 @@ func (s *scrollback) push(row []Cell, wrapped bool) {
 		if b := s.drop(); buf == nil {
 			buf = b
 		}
-	}
-	if s.limit == 0 {
-		return
 	}
 	if s.n == len(s.lines) {
 		grown := make([]sbLine, max(16, 2*len(s.lines)))
