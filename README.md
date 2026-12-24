@@ -169,9 +169,16 @@ vtbench run --ghostty-bench ghostty-bench --data ascii.vt --rounds 7
   against Ghostty.
 - Differences: Ghostty's time includes process start and terminal init
   (not measured on its own: the empty-file baseline that `run` subtracts
-  carries it), full page and grapheme handling, and its scrollback is counted
-  in bytes; vt counts lines, tracks damage and selection, and includes Go
-  runtime start.
+  carries it) and its page handling, and its scrollback is counted in bytes;
+  vt counts lines, tracks damage and selection, and includes Go runtime start.
+- Combining marks: `ghostty-bench` runs with `--grapheme-width=legacy` by
+  default (mode 2027 off, `src/benchmark/TerminalStream.zig:44`), where
+  Ghostty still attaches a zero-width character that follows a printed one
+  to the cell before it (`Terminal.zig`, `appendGrapheme`; it ignores one at
+  column 0 or after an empty cell, and VS15/VS16 after a non-emoji). vt drops
+  them all. `utf8.vt` holds such
+  marks (`--grapheme-rate=0.02`), so on that input vt does less work than
+  Ghostty, and the utf8 ratio favours vt.
 - vt allocates nothing per fed byte once the screen exists:
   `TestWriteStreamAllocs` asserts it on ASCII, multi-byte UTF-8 with a
   combining mark, and SGR input while scrolling, with scrollback off;
@@ -186,7 +193,9 @@ still take different times (cache misses, SIMD width). **Wall-clock time was
 not measured** (see the end of this section).
 
 Counts are in millions, net of each program's own empty-file run, median of 5
-runs (min-max spread under 0.5 %), 32 MiB inputs, 120x80, scrollback off,
+runs (min-max spread at most 0.75 % of the median: Ghostty on ascii in the
+v0.6.0 run, 663.7 to 668.7; every other series under 0.52 %), 32 MiB inputs,
+120x80, scrollback off,
 measured once on one machine (Apple silicon, macOS, Darwin 27.3.0, Go 1.27.5).
 
 | input | vt v0.6.0 | vt v0.6.1 | vt v0.6.2 | ghostty | vt/ghostty, v0.6.0, v0.6.1 then v0.6.2 |
@@ -211,10 +220,16 @@ To reproduce:
 zig build -Doptimize=ReleaseFast -Demit-bench
 # -> zig-out/bin/ghostty-bench and zig-out/bin/ghostty-gen
 
-# the harness, built against the vt version to measure
-(cd bench && go build -o vtbench .)
+# the harness, built against the vt version to measure, outside the clone
+# (inside it, it would leave an untracked binary); the commands below assume
+# vtbench, ghostty-bench and ghostty-gen are on PATH (add zig-out/bin and the
+# directory you build into, or call them by full path)
+mkdir -p "$HOME/bin" && (cd bench && go build -o "$HOME/bin/vtbench" .)
 
 # generate the inputs (nothing is stored in git; --size is in bytes)
+# ghostty-gen +ascii has no --seed option and seeds from the clock
+# (src/synthetic/cli.zig:95), so ascii.vt differs on every run; utf8.vt and
+# sgr.vt are reproducible with --seed=1.
 vtbench gen --size 33554432 --out ascii.vt -- ghostty-gen +ascii --line-min=40 --line-max=80
 vtbench gen --size 33554432 --out utf8.vt  -- ghostty-gen +styled --seed=1 --weight-two=0.5 --weight-three=0.5 --weight-four=0.1 --grapheme-rate=0.02
 vtbench gen --size 33554432 --out sgr.vt   -- ghostty-gen +styled --seed=1 --style-rate=0.8 --sgr-attrs=3
@@ -228,13 +243,27 @@ build `vtbench` once per version (the `bench` module requires the vt it is
 built with; a `go.work` file placing a checkout of the other version next to
 `bench/` does it) and give each build to `count` with `--self`.
 
+The SHA-256 of the three inputs measured above (generated once, used by every
+run in the table):
+
+| input | SHA-256 |
+|---|---|
+| ascii.vt | `98e4dac430ff3e5397058b2f666463ff994ca20d80a647f402076662ca580e2a` |
+| utf8.vt | `bf2b8876d4c9ece78f363777e547588a7490d17dc443e341943f865a89fdae01` |
+| sgr.vt | `d338ab833061e332a7481051bc589725f817cab1abf62e7997cbc86b9885620e` |
+
+A regenerated `utf8.vt` or `sgr.vt` should match its line; a regenerated
+`ascii.vt` will not, and its counts may differ slightly.
+
 - The Ghostty build used a stub for the Metal shader library, because the Metal
   toolchain is missing on the machine: `src/build/SharedDeps.zig` imported an
   empty `stub.metallib` in place of the compiled one. The renderer is not used
   by `terminal-stream`, so the stub does not change what is measured.
 - Screen contents: `vtbench stream --dump` printed byte-identical screens
   for v0.6.0 and for the row rotation on all three inputs (and on ascii with
-  100 history lines), and for v0.6.1 and v0.6.2 on the same four runs. `ghostty-bench` cannot dump its screen, so the contents
+  100 history lines), and for v0.6.1 and v0.6.2 on the same four runs. The
+  dump holds characters only, so those comparisons cover characters, not
+  colours or attributes. `ghostty-bench` cannot dump its screen, so the contents
   vt and Ghostty end with are **not compared**: equality with Ghostty is
   unverified, and the counts compare work done, not results.
 - Allocations: vt makes none per fed byte (`TestWriteStreamAllocs`).
