@@ -37,23 +37,52 @@ func TestDirtySpanOutsideScreen(t *testing.T) {
 	}
 }
 
-// A wide character on a 1-column screen is dropped, autowrap on or off: there
-// is no column for its tail. With autowrap on, the row it did not fit on ends
-// in a spacer head, as any row a wide character wrapped away from (vt#8).
-func TestWideOnOneColumnDropped(t *testing.T) {
-	for _, c := range []struct{ name, s string }{
-		{"autowrap off", "\x1b[?7l日"},
-		{"autowrap on", "日"},
+// A wide character on a 1-column screen has no column for its tail, autowrap
+// on or off. Ghostty (Terminal.print, the 1-wide branch) writes a blank narrow
+// cell in the pen over what the cell held, does not move the cursor or wrap,
+// and arms the pending wrap: the next character wraps with autowrap on and
+// overwrites the cell with autowrap off. vt used to wrap at once, leaving a
+// spacer head, with autowrap on, and to print nothing with autowrap off.
+func TestWideOnOneColumnBlanks(t *testing.T) {
+	ref := New(1, 1)
+	ref.WriteString("\x1b[41;4mZ")
+	pen := ref.Cell(0, 0)
+	for _, c := range []struct {
+		name, mode string
+		autowrap   bool
+	}{
+		{"autowrap off", "\x1b[?7l", false},
+		{"autowrap on", "", true},
 	} {
 		tm := New(1, 2)
-		if !feed(t, tm, c.s) {
+		if !feed(t, tm, c.mode+"X\x1b[1;1H\x1b[41;4m日") {
 			continue
 		}
-		if cell := tm.Cell(0, 0); cell.R != ' ' && cell.R != 0 || cell.Wide != 0 && cell.Wide != spacerHead {
-			t.Errorf("%s: cell %+v, want blank", c.name, cell)
+		cell := tm.Cell(0, 0)
+		if cell.R != ' ' || cell.Wide != 0 || cell.FG != pen.FG || cell.BG != pen.BG || cell.A != pen.A {
+			t.Errorf("%s: cell %+v, want a blank narrow cell in the pen %+v", c.name, cell, pen)
 		}
-		if x, _, _ := tm.Cursor(); x != 0 {
-			t.Errorf("%s: cursor x %d, want 0", c.name, x)
+		if x, y, _ := tm.Cursor(); x != 0 || y != 0 {
+			t.Errorf("%s: cursor (%d,%d), want (0,0)", c.name, x, y)
+		}
+		if w := tm.wraps(); w[0] || w[1] {
+			t.Errorf("%s: wrapped rows %v, want none", c.name, w)
+		}
+		if !feed(t, tm, "B") {
+			continue
+		}
+		wantY := 0
+		if c.autowrap {
+			wantY = 1
+		}
+		if got := tm.Cell(wantY, 0); got.R != 'B' {
+			t.Errorf("%s: row %d after B = %+v, want B", c.name, wantY, got)
+		}
+		if x, y, _ := tm.Cursor(); x != 0 || y != wantY {
+			t.Errorf("%s: cursor after B (%d,%d), want (0,%d)", c.name, x, y, wantY)
+		}
+		if w := tm.wraps(); w[0] != c.autowrap {
+			t.Errorf("%s: row 0 wrapped = %v after B, want %v", c.name, w[0], c.autowrap)
 		}
 	}
 }

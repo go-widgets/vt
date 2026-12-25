@@ -87,7 +87,9 @@ func TestWideModel(t *testing.T) {
 				}
 				insert := rng.IntN(2) == 0
 				seq += map[bool]string{true: "\x1b[4h", false: "\x1b[4l"}[insert] + string(r)
-				// a character with no room is dropped (autowrap is off)
+				// a character with no room is dropped (autowrap is off), but
+				// on a one-column screen a wide character leaves a blank cell
+				// (Ghostty, Terminal.print)
 				px := x
 				if px+w <= cols {
 					if insert {
@@ -97,6 +99,8 @@ func TestWideModel(t *testing.T) {
 					if w == 2 {
 						m[px+1] = mcell{r, 2}
 					}
+				} else if cols == 1 {
+					m[0] = mcell{}
 				}
 			case 1: // ICH
 				seq += fmt.Sprintf("\x1b[%d@", n)
