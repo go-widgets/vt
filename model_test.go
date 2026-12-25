@@ -87,10 +87,8 @@ func TestWideModel(t *testing.T) {
 				}
 				insert := rng.IntN(2) == 0
 				seq += map[bool]string{true: "\x1b[4h", false: "\x1b[4l"}[insert] + string(r)
+				// a character with no room is dropped (autowrap is off)
 				px := x
-				if px+w > cols {
-					px = max(cols-w, 0)
-				}
 				if px+w <= cols {
 					if insert {
 						m.shiftRight(px, w)
