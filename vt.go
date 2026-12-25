@@ -416,7 +416,7 @@ func (t *Term) rewrote(y, x0, x1 int) {
 
 // markAll damages the whole screen. It touches a span per row, unless the damage
 // is Full already: every span then covers its whole row. Work counts the spans
-// in both cases: for a stream of resets (RIS) it is the only cost Work reports.
+// in both cases, so that damaging a screen already Full still costs Work.
 func (t *Term) markAll() {
 	t.ver++
 	t.work += uint64(len(t.dirty))
@@ -846,6 +846,8 @@ func (t *Term) escape(b byte) {
 		t.restoreCursor()
 	case 'c':
 		t.reset()
+		// reset blanked every cell of both screens; markAll counted the rows.
+		t.work += 2 * uint64(t.cols) * uint64(t.rows)
 	case '=':
 		t.modes |= ModeKeypad
 	case '>':

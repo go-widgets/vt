@@ -54,6 +54,30 @@ func TestResetsUnderFullCostWork(t *testing.T) {
 	}
 }
 
+// A reset (RIS) blanks every cell of both screens, so Work counts them, plus a
+// damage record per row; New's own reset is not part of the stream and keeps
+// costing only the rows.
+func TestResetCountsBothScreens(t *testing.T) {
+	for _, size := range [][2]int{{80, 24}, {1, 1}, {7, 5}} {
+		cols, rows := size[0], size[1]
+		tm := New(cols, rows)
+		if w := tm.Work(); w != uint64(rows) {
+			t.Errorf("New(%d, %d): work %d, want %d", cols, rows, w, rows)
+		}
+		for _, damaged := range []bool{false, true} {
+			if !damaged {
+				tm.ClearDamage()
+			}
+			w := tm.Work()
+			tm.WriteString("\x1bc")
+			want := uint64(2*cols*rows + rows)
+			if d := tm.Work() - w; d != want {
+				t.Errorf("%dx%d, damage Full before %v: one RIS cost %d, want %d", cols, rows, damaged, d, want)
+			}
+		}
+	}
+}
+
 // A resize replaces the spans, so it marks them all even when the damage was
 // Full before it: a larger, a smaller and a same-height screen.
 func TestResizeUnderFullMarksNewSpans(t *testing.T) {
