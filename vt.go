@@ -1481,16 +1481,17 @@ func (t *Term) printUnicode(r rune) {
 	}
 	if t.x+w > t.cols {
 		if !t.autowrap {
-			t.x = max(t.cols-w, 0) // never left negative: the next print indexes row[t.x]
-		} else {
-			// a wide character that does not fit goes to the next line
-			t.fill(t.y, t.x, t.cols)
-			t.g[t.y][t.cols-1].Wide = spacerHead
-			t.mark(t.y, t.cols-1, t.cols) // fill leaves the span of a blank row clean
-			t.wraps()[t.y] = true
-			t.x = 0
-			t.index()
+			// no room and no wrap: the character is not printed and the
+			// cursor stays, as in xterm and Ghostty (Terminal.print)
+			return
 		}
+		// a wide character that does not fit goes to the next line
+		t.fill(t.y, t.x, t.cols)
+		t.g[t.y][t.cols-1].Wide = spacerHead
+		t.mark(t.y, t.cols-1, t.cols) // fill leaves the span of a blank row clean
+		t.wraps()[t.y] = true
+		t.x = 0
+		t.index()
 		if t.x+w > t.cols {
 			return
 		}

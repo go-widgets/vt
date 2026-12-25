@@ -77,7 +77,7 @@ func TestSequencesAndStates(t *testing.T) {
 		{"IL outside the margins", "a\r\nb\r\nc\x1b[2;3r\x1b[L", "a\nb\nc\n\n", 5, 4},
 		{"DL outside the margins", "a\r\nb\r\nc\x1b[2;3r\x1b[M", "a\nb\nc\n\n", 5, 4},
 		{"combining mark is dropped", "áb", "ab\n", 5, 1},
-		{"wide char, no autowrap, narrow screen", "\x1b[?7la日", "日\n", 2, 1},
+		{"wide char, no autowrap, narrow screen, is dropped", "\x1b[?7la日", "a\n", 2, 1},
 		{"wide char that does not fit wraps", "ab日", "ab\n日\n", 3, 2},
 		{"wide char on a one-column screen", "日", "\n\n", 1, 2},
 		{"wide char on a one-column screen, no autowrap", "\x1b[?7l日", "\n", 1, 1},
