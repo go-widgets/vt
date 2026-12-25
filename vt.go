@@ -1467,6 +1467,12 @@ func (t *Term) printUnicode(r rune) {
 		return
 	}
 	t.last = r
+	if w == 2 && t.cols < 2 {
+		// a one-column screen has no room for a wide character in any mode:
+		// a blank narrow cell in the pen takes its place and the wrap is
+		// pending, as in Ghostty (Terminal.print); t.last keeps the character
+		r, w = ' ', 1
+	}
 	if t.printRun(r, w) {
 		return
 	}
