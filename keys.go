@@ -137,12 +137,17 @@ func EncodeText(r rune, m Mod) []byte {
 }
 
 // unsafePaste marks the bytes xterm replaces by a space in any text insertion,
-// bracketed or not; the set is ghostty's src/input/paste.zig:54-77 (MIT,
-// ghostty@18a63623): NUL, BS, ENQ, EOT, ESC, DEL and the termios control
-// characters a pty line discipline acts on (^C ^\ ^U ^Z ^Q ^S ^W ^V ^R ^O).
+// bracketed or not: NUL, BS, ENQ, EOT, ESC, DEL and the pty's special
+// characters (button.c removeControls, disallowedPasteControls "STTY"). xterm
+// reads those from the pty; this package has none, so the set holds the default
+// ones of macOS, the BSDs and Linux: ^C ^\ ^U ^Z ^Q ^S ^W ^V ^R ^O, as in
+// ghostty's src/input/paste.zig:54-77 (MIT, ghostty@18a63623), and two that
+// ghostty leaves out: ^T (VSTATUS, which signals SIGINFO on macOS, FreeBSD and
+// NetBSD) and ^Y (VDSUSP, which suspends the reader on macOS, OpenBSD and
+// NetBSD).
 var unsafePaste = func() (s [256]bool) {
 	for _, c := range []byte{0x00, 0x08, 0x05, 0x04, 0x1b, 0x7f,
-		0x03, 0x1c, 0x15, 0x1a, 0x11, 0x13, 0x17, 0x16, 0x12, 0x0f} {
+		0x03, 0x1c, 0x15, 0x1a, 0x11, 0x13, 0x17, 0x16, 0x12, 0x0f, 0x14, 0x19} {
 		s[c] = true
 	}
 	return
@@ -154,6 +159,9 @@ var unsafePaste = func() (s [256]bool) {
 // paste.zig:83-99). With bracketed paste on (?2004) the text is then wrapped in
 // ESC[200~ ... ESC[201~ (paste.zig:101-107); otherwise line feeds become
 // carriage returns, as xterm does (paste.zig:109-116).
+//
+// The signal characters are the systems' defaults: one moved elsewhere with
+// stty(1) or tcsetattr(3) is not known here and passes.
 //
 // A lone byte 0x9b (8-bit C1 CSI) is not filtered, as in ghostty: the text is
 // UTF-8, where 0x9b is a continuation byte, and a terminal in UTF-8 mode, this

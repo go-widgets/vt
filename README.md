@@ -64,9 +64,11 @@ for y := 0; y < t.Rows(); y++ {
   flags query (`CSI ? u`, answered `0`), to be written back to the pty.
 - **Keys and paste:** `Term.EncodeKey` and `EncodeText` give the xterm bytes for a
   key (SS3 under DECCKM, `CSI 1;mod X`, tilde keys, F1-F12, Alt as ESC prefix);
-  `Term.EncodePaste` replaces the bytes xterm and ghostty refuse (NUL, BS, ENQ,
-  EOT, ESC, DEL, ^C ^U ^Z...) by a space, then wraps bracketed paste or maps LF
-  to CR. Keypad-key and mouse-event encoders are not there yet.
+  `Term.EncodePaste` replaces by a space the bytes xterm refuses: NUL, BS, ENQ,
+  EOT, ESC, DEL and the default terminal control characters of macOS, the BSDs
+  and Linux (^C ^\ ^U ^Z ^Y ^T ^Q ^S ^W ^V ^R ^O; ones changed with `stty` are not
+  known to it). It then wraps bracketed paste or maps LF to CR. Keypad-key and
+  mouse-event encoders are not there yet.
 
 - **Scrollback:** rows that scroll off the top of the main screen (not the
   alternate one, and not inside a margin region that starts below the top) go
