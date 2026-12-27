@@ -162,13 +162,57 @@ func TestEncodePaste(t *testing.T) {
 	}
 }
 
-// Every byte of ghostty's paste.zig strip set becomes a space in both modes;
-// every other byte of 0x00..0xff (0x9b included) passes untouched.
+// ttyDefaults is the default control characters of each system's terminals,
+// copied from its header: sys/ttydefaults.h (macOS SDK, FreeBSD, OpenBSD,
+// NetBSD) and include/linux/termios_internal.h (Linux, whose VDSUSP exists on
+// some architectures only). Disabled entries (0xff on BSD, 0 on Linux) and the
+// VMIN and VTIME counts are not characters and are left out.
+var ttyDefaults = map[string]map[string]byte{
+	"macOS": {
+		"VEOF": ctrl('D'), "VERASE": 0x7f, "VINTR": ctrl('C'), "VSTATUS": ctrl('T'),
+		"VKILL": ctrl('U'), "VQUIT": ctrl('\\'), "VSUSP": ctrl('Z'), "VDSUSP": ctrl('Y'),
+		"VSTART": ctrl('Q'), "VSTOP": ctrl('S'), "VLNEXT": ctrl('V'), "VDISCARD": ctrl('O'),
+		"VWERASE": ctrl('W'), "VREPRINT": ctrl('R'),
+	},
+	"FreeBSD": {
+		"VEOF": ctrl('D'), "VERASE": 0x7f, "VERASE2": ctrl('H'), "VINTR": ctrl('C'),
+		"VSTATUS": ctrl('T'), "VKILL": ctrl('U'), "VQUIT": ctrl('\\'), "VSUSP": ctrl('Z'),
+		"VDSUSP": ctrl('Y'), "VSTART": ctrl('Q'), "VSTOP": ctrl('S'), "VLNEXT": ctrl('V'),
+		"VDISCARD": ctrl('O'), "VWERASE": ctrl('W'), "VREPRINT": ctrl('R'),
+	},
+	"OpenBSD": {
+		"VEOF": ctrl('D'), "VERASE": 0x7f, "VINTR": ctrl('C'), "VKILL": ctrl('U'),
+		"VQUIT": ctrl('\\'), "VSUSP": ctrl('Z'), "VDSUSP": ctrl('Y'), "VSTART": ctrl('Q'),
+		"VSTOP": ctrl('S'), "VLNEXT": ctrl('V'), "VDISCARD": ctrl('O'), "VWERASE": ctrl('W'),
+		"VREPRINT": ctrl('R'),
+	},
+	"NetBSD": {
+		"VEOF": ctrl('D'), "VERASE": 0x7f, "VINTR": ctrl('C'), "VSTATUS": ctrl('T'),
+		"VKILL": ctrl('U'), "VQUIT": ctrl('\\'), "VSUSP": ctrl('Z'), "VDSUSP": ctrl('Y'),
+		"VSTART": ctrl('Q'), "VSTOP": ctrl('S'), "VLNEXT": ctrl('V'), "VDISCARD": ctrl('O'),
+		"VWERASE": ctrl('W'), "VREPRINT": ctrl('R'),
+	},
+	"Linux": {
+		"VINTR": ctrl('C'), "VQUIT": ctrl('\\'), "VERASE": 0x7f, "VKILL": ctrl('U'),
+		"VEOF": ctrl('D'), "VSTART": ctrl('Q'), "VSTOP": ctrl('S'), "VSUSP": ctrl('Z'),
+		"VREPRINT": ctrl('R'), "VDISCARD": ctrl('O'), "VWERASE": ctrl('W'), "VLNEXT": ctrl('V'),
+		"VDSUSP": ctrl('Y'),
+	},
+}
+
+func ctrl(c byte) byte { return c & 0x1f }
+
+// The bytes replaced by a space are xterm's default disallowedPasteControls,
+// "BS,DEL,ENQ,EOT,ESC,NUL,STTY", with STTY the default control characters of
+// every system: no fewer, or pasted text reaches the line discipline, and no
+// more, or it is altered for nothing. Every other byte of 0x00..0xff (0x9b
+// included) passes untouched, except LF outside a bracketed paste.
 func TestEncodePasteUnsafeBytes(t *testing.T) {
-	strip := map[byte]bool{}
-	for _, c := range []byte{0x00, 0x08, 0x05, 0x04, 0x1b, 0x7f,
-		0x03, 0x1c, 0x15, 0x1a, 0x11, 0x13, 0x17, 0x16, 0x12, 0x0f} {
-		strip[c] = true
+	strip := map[byte]bool{0x08: true, 0x7f: true, 0x05: true, 0x04: true, 0x1b: true, 0x00: true}
+	for _, chars := range ttyDefaults {
+		for _, c := range chars {
+			strip[c] = true
+		}
 	}
 	for _, bracketed := range []bool{false, true} {
 		tm := New(10, 5)
